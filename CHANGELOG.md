@@ -1,3 +1,13 @@
+# [3.0.0](https://github.com/CoCreateJS/observer/compare/v2.0.2...v3.0.0) (2026-12-04)
+
+
+* feat!: use camelCase identity fields ([7bea838](https://github.com/CoCreateJS/observer/commit/7bea838eafa1769b1538962c76da280f589f18ff))
+
+
+### BREAKING CHANGES
+
+* Replace organization_id and user_id contracts with organizationId and userId.
+
 ## [2.0.2](https://github.com/CoCreateJS/observer/compare/v2.0.1...v2.0.2) (2026-11-07)
 
 
