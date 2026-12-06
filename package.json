@@ -1,16 +1,16 @@
 {
   "name": "@cocreate/observer",
   "version": "3.0.0",
-  "description": "Register a components init function & observe selector. The init function will be fired immedietly after detection of selector.",
+  "description": "Browser DOM observer that initializes registered components when matching elements appear, supporting dynamic and asynchronously rendered interfaces.",
   "keywords": [
-    "observer",
-    "low-code",
-    "realtime",
-    "realtime-framework",
-    "collaboration",
-    "shared-editing",
-    "html5-framework",
-    "javascript-framework"
+    "javascript",
+    "browser",
+    "dom",
+    "mutation-observer",
+    "components",
+    "dynamic-content",
+    "html",
+    "cocreatejs"
   ],
   "publishConfig": {
     "access": "public"
