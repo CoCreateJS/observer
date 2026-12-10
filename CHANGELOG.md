@@ -1,3 +1,10 @@
+## [3.0.1](https://github.com/CoCreateJS/observer/compare/v3.0.0...v3.0.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* update dependencies and release automation ([9d55336](https://github.com/CoCreateJS/observer/commit/9d553361286f7c32583da34ec576dacbc30b5a52))
+
 # [3.0.0](https://github.com/CoCreateJS/observer/compare/v2.0.2...v3.0.0) (2026-12-04)
 
 
