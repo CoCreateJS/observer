@@ -1,13 +1,16 @@
 // Run: node test/registration-cleanup.mjs [path/to/observer/src/index.js]
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 globalThis.document = {};
 globalThis.Node = { ELEMENT_NODE: 1 };
 globalThis.MutationObserver = class { observe() {} };
 
-const source = fs.readFileSync(process.argv[2] || new URL("../src/index.js", import.meta.url));
-const { default: instance } = await import("data:text/javascript;base64," + source.toString("base64"));
+const sourceUrl = process.argv[2]
+    ? pathToFileURL(resolve(process.argv[2]))
+    : new URL("../src/index.js", import.meta.url);
+const { default: instance } = await import(sourceUrl);
 const observer = new instance.constructor(document);
 const calls = [];
 const removedIds = new Set();

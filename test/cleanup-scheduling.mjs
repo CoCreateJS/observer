@@ -1,7 +1,8 @@
 // Run: node test/cleanup-scheduling.mjs [path/to/observer/src/index.js]
 // Deterministic browser-style numeric timers and monotonic clock.
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 globalThis.document = {};
 globalThis.MutationObserver = class { observe() {} };
 let now = 0, nextId = 0, scheduled = 0, cancelled = 0;
@@ -26,8 +27,10 @@ function advance(time) {
     }
     now = time;
 }
-const source = fs.readFileSync(process.argv[2] || new URL("../src/index.js", import.meta.url));
-const { default: instance } = await import("data:text/javascript;base64," + source.toString("base64"));
+const sourceUrl = process.argv[2]
+    ? pathToFileURL(resolve(process.argv[2]))
+    : new URL("../src/index.js", import.meta.url);
+const { default: instance } = await import(sourceUrl);
 const Observer = instance.constructor;
 const observer = new Observer(document);
 const init = (name, o = observer) => o.init({ name, selector: ".field", types: "addedNodes", callback() {} });

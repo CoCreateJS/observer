@@ -1,6 +1,7 @@
 // Run: node test/mutation-processing.mjs [path/to/observer/src/index.js]
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 class MockElement {
     constructor(name) {
@@ -23,8 +24,10 @@ globalThis.Node = { ELEMENT_NODE: 1 };
 globalThis.document = {};
 globalThis.MutationObserver = class { observe() {} };
 
-const source = fs.readFileSync(process.argv[2] || new URL("../src/index.js", import.meta.url));
-const { default: instance } = await import("data:text/javascript;base64," + source.toString("base64"));
+const sourceUrl = process.argv[2]
+    ? pathToFileURL(resolve(process.argv[2]))
+    : new URL("../src/index.js", import.meta.url);
+const { default: instance } = await import(sourceUrl);
 const Observer = instance.constructor;
 function record(target, addedNodes = [], removedNodes = [], previousSibling = null, nextSibling = null) {
     return { type: "childList", target, addedNodes, removedNodes, previousSibling, nextSibling, attributeName: null, oldValue: null };

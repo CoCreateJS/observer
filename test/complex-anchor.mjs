@@ -1,13 +1,16 @@
 // Run: node test/complex-anchor.mjs [path/to/observer/src/index.js]
 // Native matching is mocked to verify candidate pruning and callback order.
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 globalThis.document = {};
 globalThis.Node = { ELEMENT_NODE: 1 };
 globalThis.MutationObserver = class { observe() {} };
 
-const source = fs.readFileSync(process.argv[2] || new URL("../src/index.js", import.meta.url));
-const { default: instance } = await import("data:text/javascript;base64," + source.toString("base64"));
+const sourceUrl = process.argv[2]
+    ? pathToFileURL(resolve(process.argv[2]))
+    : new URL("../src/index.js", import.meta.url);
+const { default: instance } = await import(sourceUrl);
 const Observer = instance.constructor;
 
 const target = {
