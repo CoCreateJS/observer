@@ -11,7 +11,7 @@ if (!process.argv[2] || !process.argv[3]) throw Error("Provide baseline and cand
 const load = async path => (await import("data:text/javascript;base64," + fs.readFileSync(path).toString("base64"))).default.constructor;
 const baseline = await load(process.argv[2]);
 const candidate = await load(process.argv[3]);
-const sizes = process.argv[4] ? [Number(process.argv[4])] : [100, 256, 1000, 10000];
+const sizes = process.argv[4] ? [Number(process.argv[4])] : [100, 255, 256, 257, 512, 768, 999, 1000, 1001, 2000, 10000];
 
 function prepare(Observer, size, kind) {
     const observer = new Observer(document);
