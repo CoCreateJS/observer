@@ -164,7 +164,12 @@ observer.prototype.parseSelector = function (config) {
             continue;
         }
 
-        compoundSelectors.push({ id: config.id, selector, parts, order: ++this.selectorIndex });
+        const order = ++this.selectorIndex;
+        if (parts.length === 2) {
+            compoundSelectors.push({ id: config.id, selector, order, type: parts[0], name: parts[1] });
+        } else {
+            compoundSelectors.push({ id: config.id, selector, order, parts });
+        }
     }
 
     // Only track complex callbacks that may occur in more than one bucket entry.
@@ -182,8 +187,13 @@ observer.prototype.parseSelector = function (config) {
         }
 
         for (const registration of compoundSelectors) {
-            const anchor = selectAnchor(registration.parts, targetMap);
-            addIndexEntry(targetMap[anchor.type], anchor.name, registration, locations);
+            if (registration.parts) {
+                const parts = registration.parts;
+                const anchor = selectAnchor(parts, targetMap);
+                addIndexEntry(targetMap[parts[anchor]], parts[anchor + 1], registration, locations);
+            } else {
+                addIndexEntry(targetMap[registration.type], registration.name, registration, locations);
+            }
         }
     }
 };
@@ -191,13 +201,12 @@ observer.prototype.parseSelector = function (config) {
 const anchorPriority = { id: 0, class: 1, attribute: 2, tagName: 3 };
 
 function selectAnchor(parts, index) {
-    let anchor = parts[0];
-    let size = index[anchor.type].get(anchor.name)?.length || 0;
-    for (let i = 1; i < parts.length; i++) {
-        const part = parts[i];
-        const nextSize = index[part.type].get(part.name)?.length || 0;
-        if (nextSize < size || (nextSize === size && anchorPriority[part.type] < anchorPriority[anchor.type])) {
-            anchor = part;
+    let anchor = 0;
+    let size = index[parts[0]].get(parts[1])?.length || 0;
+    for (let i = 2; i < parts.length; i += 2) {
+        const nextSize = index[parts[i]].get(parts[i + 1])?.length || 0;
+        if (nextSize < size || (nextSize === size && anchorPriority[parts[i]] < anchorPriority[parts[anchor]])) {
+            anchor = i;
             size = nextSize;
         }
     }
@@ -207,7 +216,7 @@ function selectAnchor(parts, index) {
 // Verify the complete compound against the pre-callback element snapshot.
 // The earliest matching property reproduces the previous bucket traversal order.
 function matchIndexed(registrations, tag, id, classes, attributes) {
-    if (!registrations.some(registration => registration.parts.length > 1)) return;
+    if (!registrations.some(registration => registration.parts)) return;
 
     const ranks = {
         tagName: new Map(), id: new Map(), class: new Map(), attribute: new Map()
@@ -229,7 +238,7 @@ function matchIndexed(registrations, tag, id, classes, attributes) {
     // A shared selector bucket only needs one verification, and its order is already correct.
     const firstRegistration = registrations[0];
     if (registrations.every(registration => registration.selector === firstRegistration.selector)) {
-        if (getFirstRank(firstRegistration.parts, ranks) === -1) registrations.length = 0;
+        if (getFirstRank(firstRegistration, ranks) === -1) registrations.length = 0;
         return;
     }
 
@@ -242,7 +251,7 @@ function matchIndexed(registrations, tag, id, classes, attributes) {
     for (const registration of registrations) {
         let first = order.get(registration.selector);
         if (first === undefined) {
-            first = getFirstRank(registration.parts, ranks);
+            first = getFirstRank(registration, ranks);
             order.set(registration.selector, first);
         }
         if (first === -1) continue;
@@ -258,10 +267,12 @@ function matchIndexed(registrations, tag, id, classes, attributes) {
     }
 }
 
-function getFirstRank(parts, ranks) {
+function getFirstRank(registration, ranks) {
+    const parts = registration.parts;
+    if (!parts) return ranks[registration.type].get(registration.name) ?? -1;
     let first = Infinity;
-    for (const part of parts) {
-        const position = ranks[part.type].get(part.name);
+    for (let i = 0; i < parts.length; i += 2) {
+        const position = ranks[parts[i]].get(parts[i + 1]);
         if (position === undefined) return -1;
         if (position < first) first = position;
     }
@@ -278,11 +289,11 @@ function getComplexAnchor(selector) {
     const parts = parseSimpleSelector(compounds[compounds.length - 1]);
     if (!parts) return;
 
-    let anchor = parts[0];
-    for (const part of parts) {
-        if (anchorPriority[part.type] < anchorPriority[anchor.type]) anchor = part;
+    let anchor = 0;
+    for (let i = 2; i < parts.length; i += 2) {
+        if (anchorPriority[parts[i]] < anchorPriority[parts[anchor]]) anchor = i;
     }
-    return anchor;
+    return { type: parts[anchor], name: parts[anchor + 1] };
 }
 
 function matchesAnchor(target, anchor) {
@@ -341,21 +352,18 @@ function parseSimpleSelector(selector) {
     if (!match) return;
 
     const parts = [];
-    if (match[1]) parts.push({ type: "tagName", name: match[1].toLowerCase() });
-    if (match[2]) parts.push({ type: "id", name: match[2].slice(1) });
+    if (match[1]) parts.push("tagName", match[1].toLowerCase());
+    if (match[2]) parts.push("id", match[2].slice(1));
     if (match[3]) {
         for (const name of match[3].slice(1).split(".")) {
-            parts.push({ type: "class", name });
+            parts.push("class", name);
         }
     }
     if (match[4]) {
         const attribute = /^([\w-]+)(?:\s*=\s*(?:"([^"\\]*)"|'([^'\\]*)'|([^\s"'\\=]+)))?$/.exec(match[4].slice(1, -1));
         if (!attribute) return;
         const value = attribute[2] ?? attribute[3] ?? attribute[4];
-        parts.push({
-            type: "attribute",
-            name: value === undefined ? attribute[1] : `${attribute[1]}="${value}"`
-        });
+        parts.push("attribute", value === undefined ? attribute[1] : `${attribute[1]}="${value}"`);
     }
 
     return parts.length ? parts : undefined;
