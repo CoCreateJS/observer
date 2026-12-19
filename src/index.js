@@ -61,6 +61,7 @@ function createIndex() {
 }
 
 const indexLocations = Symbol("indexLocations");
+const complexAnchorThreshold = 256;
 
 function addIndexEntry(index, key, entry, locations) {
     let bucket = index.get(key);
@@ -177,8 +178,7 @@ observer.prototype.parseSelector = function (config) {
         const targetMap = this[observerType];
 
         for (const selector of complexSelectors) {
-            const bucket = addIndexEntry(targetMap.complexSelectors, selector, config.id, locations);
-            if (bucket.length === 1) bucket.anchor = getComplexAnchor(selector);
+            addIndexEntry(targetMap.complexSelectors, selector, config.id, locations);
         }
 
         for (const registration of compoundSelectors) {
@@ -615,8 +615,12 @@ observer.prototype.executeCallbacks = function (mutation) {
         // C. Execute callbacks for complex selectors (using matches()) - Slowest
         const complexSelectors = targetMap.complexSelectors;
         if (complexSelectors) {
+            const filterComplex = complexSelectors.size >= complexAnchorThreshold;
             for (const [selector, configIds] of complexSelectors) {
-                if (configIds.anchor && !matchesAnchor(target, configIds.anchor)) continue;
+                if (filterComplex) {
+                    if (configIds.anchor === undefined) configIds.anchor = getComplexAnchor(selector) || null;
+                    if (configIds.anchor && !matchesAnchor(target, configIds.anchor)) continue;
+                }
                 for (const configId of configIds) {
                     if (
                         executedConfigIds.has(configId) ||
