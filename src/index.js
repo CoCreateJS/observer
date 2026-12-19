@@ -139,7 +139,6 @@ observer.prototype.init = function (config) {
         }
 
         if (conf.selector) {
-            conf.selectors = [];
             this.parseSelector(conf);
         } else {
             // If no selector is provided, add to the 'undefined' bucket (global listener)
@@ -189,7 +188,6 @@ observer.prototype.parseSelector = function (config) {
         }
 
         const registration = { id: config.id, count: parts.length };
-        config.selectors.push(registration);
         compoundSelectors.push({ registration, parts });
     }
 
@@ -720,62 +718,56 @@ observer.prototype.uninit = function (name) {
 
 /**
  * Cleans up internal data structures by removing references to uninitialized observers.
- * Iterates through all maps (tagName, id, class, etc.) and splices out the removed IDs.
+ * Compacts each affected bucket once for the entire batch of removed IDs.
  *
  * @returns {void}
  * @public
  * @environment client
  */
 observer.prototype.removeObserver = function () {
-    const namesToRemove = Array.from(this.unInintNames);
+    const removedIds = new Set();
+    const types = new Set();
+
+    for (const name of this.unInintNames) {
+        const config = this.configByName.get(name);
+        if (!config) continue;
+
+        removedIds.add(config.id);
+        for (const type of config.types) {
+            types.add(type);
+        }
+        this.configByName.delete(name);
+    }
     this.unInintNames.clear();
 
-    for (let observerName of namesToRemove) {
-        let config = this.configByName.get(observerName);
+    for (const type of types) {
+        const targetMap = this[type];
+        for (const partType of Object.keys(targetMap)) {
+            const index = targetMap[partType];
+            if (Array.isArray(index)) {
+                removeRegistrations(index, removedIds);
+                continue;
+            }
 
-        for (let type of config.types) {
-            let targetMap = this[type];
-            for (let partType of Object.keys(targetMap)) {
-                let selectorMap = targetMap[partType];
-                if (Array.isArray(selectorMap)) {
-                    const index = selectorMap.findIndex(
-                        (obj) => obj.id === config.id
-                    );
-                    if (index !== -1) {
-                        selectorMap.splice(index, 1);
-                    }
-                } else {
-                    for (const [key, value] of selectorMap.entries()) {
-                        if (
-                            partType === "complexSelectors" ||
-                            partType === "attributeFilter"
-                        ) {
-                            const index = value.indexOf(config.id);
-                            if (index !== -1) {
-                                value.splice(index, 1);
-                                if (value.length === 0) {
-                                    selectorMap.delete(key);
-                                }
-                            }
-                        } else {
-                            for (const registration of config.selectors ||
-                                []) {
-                                const index = value.indexOf(registration);
-                                if (index !== -1) {
-                                    value.splice(index, 1);
-                                    if (value.length === 0) {
-                                        selectorMap.delete(key);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            const directId = partType === "complexSelectors" || partType === "attributeFilter";
+            for (const [key, entries] of index) {
+                removeRegistrations(entries, removedIds, directId);
+                if (!entries.length) index.delete(key);
             }
         }
-        this.configByName.delete(observerName);
     }
 };
+
+function removeRegistrations(entries, removedIds, directId) {
+    let write = 0;
+    for (let read = 0; read < entries.length; read++) {
+        const entry = entries[read];
+        if (removedIds.has(directId ? entry : entry.id)) continue;
+        if (write !== read) entries[write] = entry;
+        write++;
+    }
+    entries.length = write;
+}
 
 export default new observer(document);
 
