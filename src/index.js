@@ -141,6 +141,9 @@ observer.prototype.init = function (config) {
                 addIndexEntry(targetMap, attributeName, conf.id, locations);
             }
         }
+
+        // Keep only the occupied location slots, not the growing array's spare capacity.
+        if (locations) conf[indexLocations] = locations.slice();
     }
 };
 
