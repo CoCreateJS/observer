@@ -182,8 +182,42 @@ function testAttributeFilterMembership() {
     assert.deepEqual(calls, []);
 }
 
+function testCompoundOrder() {
+    const observer = new Observer(document);
+    const target = new MockElement("item", ["z", "active", "b", "a"], [
+        { name: "array", value: "users" },
+        { name: "key", value: "name" }
+    ]);
+    target.tagName = "INPUT";
+    const calls = [];
+    const selectors = [
+        ["class", ".active"],
+        ["compound-tag", "input.active[array]"],
+        ["tag", "input"],
+        ["compound-id", "input#item.active"],
+        ["id", "#item"],
+        ["class-order", ".a.z"],
+        ["class-z", ".z"],
+        ["repeated", ".active.active"],
+        ["attribute", "[array]"],
+        ["attribute-value", '[array="users"]'],
+        ["no-match", "input.inactive[array]"],
+        ["list", ".active, input.active[array]"]
+    ];
+    for (const [name, selector] of selectors) {
+        observer.init({ name, types: "addedNodes", selector, callback: () => calls.push(name) });
+    }
+
+    observer.executeCallbacks({ type: "addedNodes", target });
+    assert.deepEqual(calls, [
+        "compound-tag", "tag", "compound-id", "list",
+        "id", "class-order", "class-z", "class", "repeated", "attribute", "attribute-value"
+    ]);
+}
+
 testMoves();
 testAttributeAndText();
 testDispatchOrder();
 testAttributeFilterMembership();
+testCompoundOrder();
 console.log("Observer contract: move, payload, filtering and dispatch-order checks passed.");
