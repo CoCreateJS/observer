@@ -1,3 +1,5 @@
+import { queryElements } from "@cocreate/utils/queryElements";
+
 /**
  * A highly optimized MutationObserver wrapper that allows for targeted observation
  * based on CSS selectors, specific attribute filters, and mutation types.
@@ -671,7 +673,8 @@ observer.prototype.executeCallbacks = function (mutation) {
         if (complexSelectors) {
             const filterComplex = complexSelectors.size >= complexAnchorThreshold;
             for (const [selector, configIds] of complexSelectors) {
-                if (filterComplex) {
+                const operator = /^\$document(?:\s|$)/.test(selector);
+                if (filterComplex && !operator) {
                     if (configIds.anchor === undefined) configIds.anchor = getComplexAnchor(selector) || null;
                     if (configIds.anchor && !matchesAnchor(target, configIds.anchor)) continue;
                 }
@@ -684,7 +687,9 @@ observer.prototype.executeCallbacks = function (mutation) {
                         continue;
                     }
 
-                    if (target.matches(selector)) {
+                    if (operator
+                        ? queryElements({ element: target.ownerDocument, selector }).includes(target)
+                        : target.matches(selector)) {
                         const config = this.configs.get(configId);
                         if (config) {
                             if (config.deduplicateComplex) {
