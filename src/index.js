@@ -371,223 +371,124 @@ function parseSimpleSelector(selector) {
  * @environment client
  */
 observer.prototype.processMutations = function (mutationsList) {
-    /**
-     * Creates a normalized mutation object tailored for the callback.
-     * @param {Node} node - The target node.
-     * @param {MutationRecord} mutation - The original mutation record.
-     * @param {string} type - The type of mutation (e.g., 'addedNodes').
-     * @returns {object} The normalized mutation object.
- * @private
- * @environment client
- */
-    const createMutation = (node, mutation, type, mutationId) => {
-        return {
-            mutationId: mutationId,
-            type: type,
-            target: node,
-            mutationOrigin: mutation.target,
-            parentElement: node.parentElement,
-            previousSibling: node.previousSibling,
-            nextSibling: node.nextSibling,
-            attributeName: mutation.attributeName,
-            oldValue: mutation.oldValue,
-            addedNodes: mutation.addedNodes,
-            removedNodes: mutation.removedNodes
-        };
-    };
+    const moves = findMoves(mutationsList);
 
-    /**
-     * Reconstructs a node's position within a child-list mutation. Native
-     * previous/next sibling values describe the mutation boundaries, so nodes
-     * inside a multi-node mutation use their adjacent mutation nodes.
- * @private
- * @environment client
- */
-    const createPosition = (node, nodes, mutation) => {
-        const index = Array.prototype.indexOf.call(nodes, node);
-        return {
-            parentElement: mutation.target,
-            previousSibling:
-                index > 0 ? nodes[index - 1] : mutation.previousSibling,
-            nextSibling:
-                index > -1 && index < nodes.length - 1
-                    ? nodes[index + 1]
-                    : mutation.nextSibling
-        };
-    };
+    for (const mutation of mutationsList) {
+        const mutationId = `mutation-${++this.mutationIndex}`;
+        const type = mutation.type;
 
-    const removedMoves = new WeakMap();
-    const addedMoves = new WeakMap();
-    const pendingRemovals = new Map();
+        if (type === "characterData" && !mutation.target.isConnected) continue;
+        if (type !== "childList" && type !== "attributes" && type !== "characterData") continue;
 
-    const setRecordMove = (recordMoves, mutation, node, move) => {
-        let moves = recordMoves.get(mutation);
-        if (!moves) {
-            moves = new Map();
-            recordMoves.set(mutation, moves);
+        this.executeCallbacks(createMutation(mutation.target, mutation, type, mutationId));
+
+        if (type === "childList") {
+            dispatchNodes(this, mutation, "addedNodes", mutationId, moves?.added);
+            dispatchNodes(this, mutation, "removedNodes", mutationId, moves?.removed);
         }
-        moves.set(node, move);
-    };
+    }
+};
 
-    const getRecordMove = (recordMoves, mutation, node) => {
-        return recordMoves.get(mutation)?.get(node);
+function createMutation(node, mutation, type, mutationId) {
+    return {
+        mutationId,
+        type,
+        target: node,
+        mutationOrigin: mutation.target,
+        parentElement: node.parentElement,
+        previousSibling: node.previousSibling,
+        nextSibling: node.nextSibling,
+        attributeName: mutation.attributeName,
+        oldValue: mutation.oldValue,
+        addedNodes: mutation.addedNodes,
+        removedNodes: mutation.removedNodes
     };
+}
+
+// Native mutation siblings describe the boundaries of the node list.
+function createPosition(nodes, index, mutation) {
+    return {
+        parentElement: mutation.target,
+        previousSibling: index > 0 ? nodes[index - 1] : mutation.previousSibling,
+        nextSibling: index < nodes.length - 1 ? nodes[index + 1] : mutation.nextSibling
+    };
+}
+
+function setRecordMove(recordMoves, mutation, node, move) {
+    let moves = recordMoves.get(mutation);
+    if (!moves) recordMoves.set(mutation, moves = new Map());
+    moves.set(node, move);
+}
+
+function findMoves(mutationsList) {
+    // Pure additions, pure removals and non-child-list batches cannot contain a move.
+    let hasRemoval = false;
+    let possibleMove = false;
+    for (const mutation of mutationsList) {
+        if (mutation.type !== "childList") continue;
+        if (mutation.removedNodes.length) hasRemoval = true;
+        if (hasRemoval && mutation.addedNodes.length) {
+            possibleMove = true;
+            break;
+        }
+    }
+    if (!possibleMove) return;
+
+    const removed = new WeakMap();
+    const added = new WeakMap();
+    const pending = new Map();
 
     // Pair only nodes removed and subsequently added in this native batch.
     for (const mutation of mutationsList) {
         if (mutation.type !== "childList") continue;
 
-        for (const removedNode of mutation.removedNodes) {
-            if (!(removedNode instanceof Element)) continue;
+        const removedNodes = mutation.removedNodes;
+        for (let i = 0; i < removedNodes.length; i++) {
+            const node = removedNodes[i];
+            if (!(node instanceof Element)) continue;
 
-            let removals = pendingRemovals.get(removedNode);
-            if (!removals) {
-                removals = [];
-                pendingRemovals.set(removedNode, removals);
-            }
-            removals.push({
-                mutation,
-                from: createPosition(
-                    removedNode,
-                    mutation.removedNodes,
-                    mutation
-                )
-            });
+            let removals = pending.get(node);
+            if (!removals) pending.set(node, removals = []);
+            removals.push({ mutation, index: i });
         }
 
-        for (const addedNode of mutation.addedNodes) {
-            if (!(addedNode instanceof Element)) continue;
+        const addedNodes = mutation.addedNodes;
+        for (let i = 0; i < addedNodes.length && pending.size; i++) {
+            const node = addedNodes[i];
+            if (!(node instanceof Element)) continue;
 
-            const removals = pendingRemovals.get(addedNode);
+            const removals = pending.get(node);
             if (!removals?.length) continue;
 
             const removal = removals.shift();
-            if (!removals.length) pendingRemovals.delete(addedNode);
+            if (!removals.length) pending.delete(node);
 
             const move = {
-                movedElement: addedNode,
-                from: removal.from,
-                to: createPosition(
-                    addedNode,
-                    mutation.addedNodes,
-                    mutation
-                )
+                movedElement: node,
+                from: createPosition(removal.mutation.removedNodes, removal.index, removal.mutation),
+                to: createPosition(addedNodes, i, mutation)
             };
 
-            setRecordMove(
-                removedMoves,
-                removal.mutation,
-                addedNode,
-                move
-            );
-            setRecordMove(addedMoves, mutation, addedNode, move);
+            setRecordMove(removed, removal.mutation, node, move);
+            setRecordMove(added, mutation, node, move);
         }
     }
 
-    for (const mutation of mutationsList) {
-        const mutationId = `mutation-${++this.mutationIndex}`;
+    return { added, removed };
+}
 
-        switch (mutation.type) {
-            case "childList":
-                this.executeCallbacks(
-                    createMutation(
-                        mutation.target,
-                        mutation,
-                        mutation.type,
-                        mutationId
-                    )
-                );
-
-                // Handle Added Nodes
-                if (mutation.addedNodes.length > 0) {
-                    for (const addedNode of mutation.addedNodes) {
-                        if (addedNode instanceof Element) {
-                            const move = getRecordMove(
-                                addedMoves,
-                                mutation,
-                                addedNode
-                            );
-
-                            // Recursively check added node and its children
-                            this.everyElement(addedNode, (el) => {
-                                const mutationObject = createMutation(
-                                    el,
-                                    mutation,
-                                    "addedNodes",
-                                    mutationId
-                                );
-
-                                if (move) {
-                                    mutationObject.move = {
-                                        ...move,
-                                        isDescendant: el !== move.movedElement
-                                    };
-                                }
-
-                                this.executeCallbacks(mutationObject);
-                            });
-                        }
-                    }
-                }
-
-                // Handle Removed Nodes
-                if (mutation.removedNodes.length > 0) {
-                    for (const removedNode of mutation.removedNodes) {
-                        if (removedNode instanceof Element) {
-                            const move = getRecordMove(
-                                removedMoves,
-                                mutation,
-                                removedNode
-                            );
-
-                            // Recursively check removed node and its children
-                            this.everyElement(removedNode, (el) => {
-                                const mutationObject = createMutation(
-                                    el,
-                                    mutation,
-                                    "removedNodes",
-                                    mutationId
-                                );
-
-                                if (move) {
-                                    mutationObject.move = {
-                                        ...move,
-                                        isDescendant: el !== move.movedElement
-                                    };
-                                }
-
-                                this.executeCallbacks(mutationObject);
-                            });
-                        }
-                    }
-                }
-                break;
-            case "attributes":
-                this.executeCallbacks(
-                    createMutation(
-                        mutation.target,
-                        mutation,
-                        mutation.type,
-                        mutationId
-                    )
-                );
-                break;
-
-            case "characterData":
-                if (mutation.target.isConnected) {
-                    this.executeCallbacks(
-                        createMutation(
-                            mutation.target,
-                            mutation,
-                            mutation.type,
-                            mutationId
-                        )
-                    );
-                }
-                break;
-        }
+function dispatchNodes(observer, mutation, type, mutationId, recordMoves) {
+    const moves = recordMoves?.get(mutation);
+    for (const node of mutation[type]) {
+        if (!(node instanceof Element)) continue;
+        const move = moves?.get(node);
+        observer.everyElement(node, element => {
+            const data = createMutation(element, mutation, type, mutationId);
+            if (move) data.move = { ...move, isDescendant: element !== move.movedElement };
+            observer.executeCallbacks(data);
+        });
     }
-};
+}
 
 /**
  * Traverses an element and all its descendants (depth-first), executing a callback for each.
@@ -599,18 +500,21 @@ observer.prototype.processMutations = function (mutationsList) {
  * @environment client
  */
 observer.prototype.everyElement = function everyElement(el, callback) {
-    const stack = [el];
+    let stack;
+    let current = el;
 
-    while (stack.length > 0) {
-        const currentNode = stack.pop();
+    while (current) {
+        callback(current);
 
-        callback(currentNode);
-
-        if (currentNode.children.length) {
-            const children = currentNode.children;
-            for (let i = children.length - 1; i >= 0; i--) {
-                stack.push(children[i]);
+        const children = current.children;
+        if (children.length) {
+            if (children.length > 1) {
+                if (!stack) stack = [];
+                for (let i = children.length - 1; i > 0; i--) stack.push(children[i]);
             }
+            current = children[0];
+        } else {
+            current = stack?.pop();
         }
     }
 };
