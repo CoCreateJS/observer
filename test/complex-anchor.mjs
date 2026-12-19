@@ -40,7 +40,7 @@ register("later", "main .later");
 register("pseudo", "main :is(.active, .other)");
 register("quoted", 'main input[type="text"]');
 // Cross the distinct-selector threshold, but do not add any native matches.
-for (let i = 0; i < 256; i++) register("filler-" + i, "main .never-" + i);
+for (let i = 0; i < 1000; i++) register("filler-" + i, "main .never-" + i);
 const groups = observer.addedNodes.complexSelectors;
 assert.equal(groups.get("main .missing").anchor, undefined);
 observer.executeCallbacks({ type: "addedNodes", target });
@@ -64,7 +64,7 @@ quirks.init([
     { types: "addedNodes", selector: "main #item", callback: () => quirksCalls.push("id") },
     { types: "addedNodes", selector: "main .active", callback: () => quirksCalls.push("class") }
 ]);
-for (let i = 0; i < 256; i++) quirks.init({ types: "addedNodes", selector: "main .never-" + i, callback: () => assert.fail("unexpected match") });
+for (let i = 0; i < 1000; i++) quirks.init({ types: "addedNodes", selector: "main .never-" + i, callback: () => assert.fail("unexpected match") });
 quirks.executeCallbacks({ type: "addedNodes", target: element });
 assert.deepEqual(quirksCalls, ["id", "class"]);
 
@@ -88,12 +88,22 @@ assert.equal(small.addedNodes.complexSelectors.get("main .present").anchor, unde
 const adaptive = new Observer(document);
 let adaptiveNative = 0;
 const adaptiveTarget = { ...target, matches: () => { adaptiveNative++; return false; } };
-for (let i = 0; i < 256; i++) adaptive.init({ name: "adaptive-" + i, types: "addedNodes", selector: "main .never-" + i, callback: () => assert.fail("unexpected match") });
+for (let i = 0; i < 999; i++) adaptive.init({ name: "adaptive-" + i, types: "addedNodes", selector: "main .never-" + i, callback: () => assert.fail("unexpected match") });
+adaptive.executeCallbacks({ type: "addedNodes", target: adaptiveTarget });
+assert.equal(adaptiveNative, 999);
+assert.equal(adaptive.addedNodes.complexSelectors.get("main .never-0").anchor, undefined);
+adaptive.init({ name: "adaptive-999", types: "addedNodes", selector: "main .never-999", callback: () => assert.fail("unexpected match") });
+adaptiveNative = 0;
 adaptive.executeCallbacks({ type: "addedNodes", target: adaptiveTarget });
 assert.equal(adaptiveNative, 0);
+assert.equal(adaptive.addedNodes.complexSelectors.get("main .never-999").anchor.name, "never-999");
+adaptive.init({ name: "adaptive-1000", types: "addedNodes", selector: "main .never-1000", callback: () => assert.fail("unexpected match") });
+adaptive.executeCallbacks({ type: "addedNodes", target: adaptiveTarget });
+assert.equal(adaptiveNative, 0);
+adaptive.uninit("adaptive-1000");
 adaptive.uninit("adaptive-0");
 clearTimeout(adaptive.debounceTimer);
 adaptive.removeObserver();
 adaptive.executeCallbacks({ type: "addedNodes", target: adaptiveTarget });
-assert.equal(adaptiveNative, 255);
+assert.equal(adaptiveNative, 999);
 console.log("Complex selector anchors: passed.");
