@@ -39,4 +39,34 @@ clearTimeout(observer.debounceTimer);
 observer.removeObserver();
 assert.equal(count("addedNodes"), 1);
 assert.equal(count("attributes"), 0);
+// Simple and compound entries can share an index bucket. Rank remains based
+// on the earliest matching property, then registration order (not anchor order).
+const mixed = new instance.constructor(document);
+const trace = [];
+for (const [name, selector] of [
+    ["class-first", ".active"],
+    ["compound-first", "input.active[array]"],
+    ["tag", "input"],
+    ["attribute", "[array]"],
+    ["compound-second", ".active[array]"],
+    ["deduplicated", "[array], input.active, .active"],
+    ["equality", "[array='users']"],
+    ["miss", ".active[missing]"]
+]) {
+    mixed.init({ name, types: ["addedNodes", "attributes"], selector, callback: () => trace.push(name) });
+}
+const expected = ["compound-first", "tag", "deduplicated", "class-first", "compound-second", "attribute", "equality"];
+mixed.executeCallbacks({ type: "addedNodes", target });
+assert.deepEqual(trace, expected);
+trace.length = 0;
+mixed.executeCallbacks({ type: "attributes", attributeName: "array", target });
+assert.deepEqual(trace, expected);
+mixed.uninit("class-first");
+mixed.uninit("compound-first");
+clearTimeout(mixed.debounceTimer);
+mixed.removeObserver();
+trace.length = 0;
+mixed.executeCallbacks({ type: "addedNodes", target });
+assert.deepEqual(trace, expected.filter(name => name !== "class-first" && name !== "compound-first"));
+
 console.log("Single-anchor indexing: passed.");
