@@ -35,6 +35,9 @@
     "url": "https://github.com/sponsors/CoCreateJS"
   },
   "main": "./src/index.js",
+  "dependencies": {
+    "@cocreate/utils": "^3.2.0"
+  },
   "devDependencies": {
     "@cocreate/webpack": "^3.0.2"
   },
