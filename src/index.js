@@ -23,7 +23,7 @@ function observer(doc) {
     this.configByName = new Map();
 
     // Each mutation type has independent selector indexes.
-    for (const type of ["childList", "addedNodes", "removedNodes", "attributes", "characterData"]) {
+    for (const type of mutationTypes) {
         this[type] = createIndex();
     }
     this.attributes.attributeFilter = new Map();
@@ -60,6 +60,7 @@ function createIndex() {
     };
 }
 
+const mutationTypes = ["childList", "addedNodes", "removedNodes", "attributes", "characterData"];
 const indexLocations = Symbol("indexLocations");
 const complexAnchorThreshold = 256;
 
@@ -693,8 +694,22 @@ observer.prototype.uninit = function (name) {
  */
 observer.prototype.removeObserver = function () {
     const removedIds = this.pendingRemovals;
+    if (!removedIds.size) return;
+
+    // No active registrations remain: clear the existing indexes in place.
+    if (!this.configs.size) {
+        for (const type of mutationTypes) {
+            for (const index of Object.values(this[type])) {
+                if (Array.isArray(index)) index.length = 0;
+                else index.clear();
+            }
+        }
+        this.configByName.clear();
+        removedIds.clear();
+        return;
+    }
+
     const indexes = new Map();
-    const complete = !this.configs.size;
     const scan = removedIds.size >= this.configs.size;
 
     for (const [id, { name, locations }] of removedIds) {
@@ -716,12 +731,7 @@ observer.prototype.removeObserver = function () {
 
     for (const [index, keys] of indexes) {
         if (Array.isArray(index)) {
-            if (complete) index.length = 0;
-            else removeRegistrations(index, removedIds);
-            continue;
-        }
-        if (complete) {
-            index.clear();
+            removeRegistrations(index, removedIds);
             continue;
         }
         for (const key of keys || index.keys()) {
