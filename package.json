@@ -35,15 +35,10 @@
     "url": "https://github.com/sponsors/CoCreateJS"
   },
   "main": "./src/index.js",
-  "dependencies": {
-    "@cocreate/utils": "^3.2.0",
-    "css-selector-parser": "^1.4.1"
-  },
   "devDependencies": {
     "@cocreate/webpack": "^3.0.2"
   },
   "allowScripts": {
-    "@cocreate/utils@1.42.2": true,
     "@cocreate/webpack@1.4.3": true
   }
 }
