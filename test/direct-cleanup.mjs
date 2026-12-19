@@ -62,4 +62,21 @@ assert.ok(observer.configs.has(unnamed.id));
 assert.equal(observer.addedNodes.class.get("active").length, 1);
 assert.equal(observer.removedNodes.class.size, 0);
 assert.ok(!observer.configs.has(untouched.id));
+// Keep original index membership even if the caller later mutates its configuration.
+const mutable = register("mutable", ".active, main input", ["addedNodes", "attributes"], ["array", "key"]);
+const locationKey = Object.getOwnPropertySymbols(mutable)[0];
+assert.equal(mutable[locationKey].length, 12); // 2 selectors × 2 types + 2 filters
+mutable.selector = ".other";
+mutable.types = ["removedNodes"];
+mutable.attributeFilter = ["other"];
+observer.uninit("mutable");
+clearTimeout(observer.debounceTimer);
+observer.removeObserver();
+assert.equal(observer.addedNodes.class.get("active").length, 1);
+assert.equal(observer.addedNodes.complexSelectors.size, 0);
+assert.equal(observer.attributes.class.size, 0);
+assert.equal(observer.attributes.complexSelectors.size, 0);
+assert.equal(observer.attributes.attributeFilter.size, 0);
+assert.equal(Object.getOwnPropertySymbols(mutable).length, 0);
+assert.equal(observer.configs.size, 1);
 console.log("Direct registration cleanup: passed.");
