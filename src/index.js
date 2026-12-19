@@ -193,6 +193,12 @@ observer.prototype.parseSelector = function (config) {
         compoundSelectors.push({ registration, parts });
     }
 
+    // Only track complex callbacks that may occur in more than one bucket entry.
+    if (complexSelectors.length) {
+        config.deduplicateComplex = complexSelectors.length > 1 ||
+            (config.types.length > 1 && new Set(config.types).size !== config.types.length);
+    }
+
     for (const observerType of config.types) {
         const targetMap = this[observerType];
 
@@ -673,7 +679,9 @@ observer.prototype.executeCallbacks = function (mutation) {
                     if (target.matches(selector)) {
                         const config = this.configs.get(configId);
                         if (config) {
-                            executedConfigIds.add(configId);
+                            if (config.deduplicateComplex) {
+                                executedConfigIds.add(configId);
+                            }
                             config.callback(mutation);
                         }
                     }
