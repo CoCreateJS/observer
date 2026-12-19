@@ -84,4 +84,42 @@ for (const type of types) {
     }
 }
 
+// Clear every mutation-type index in place, including global and filter buckets.
+// A registration added after all previous removals but before cleanup must survive.
+const allTypes = ["childList", "addedNodes", "removedNodes", "attributes", "characterData"];
+const indexes = new Map();
+for (const type of allTypes) {
+    for (const [key, index] of Object.entries(observer[type])) indexes.set(type + "/" + key, index);
+}
+register("all-global", undefined, allTypes, ["array"]);
+register("all-indexed", "input, .active, [array], input.active[array], main input", allTypes, ["array", ""]);
+for (const name of ["all-global", "all-indexed"]) observer.uninit(name);
+assert.equal(observer.configs.size, 0);
+const replacement = register("all-indexed", ".active", allTypes, ["array"]);
+clearTimeout(observer.debounceTimer);
+observer.removeObserver();
+assert.equal(observer.configs.size, 1);
+assert.equal(observer.configByName.get("all-indexed").id, replacement);
+calls.length = 0;
+for (const type of allTypes) observer.executeCallbacks({ type, target, attributeName: "array" });
+assert.deepEqual(calls, allTypes.map(() => "all-indexed"));
+cleanup(["all-indexed"]);
+assert.equal(observer.configs.size, 0);
+assert.equal(observer.configByName.size, 0);
+assert.equal(observer.pendingRemovals.size, 0);
+for (const type of allTypes) {
+    for (const [key, index] of Object.entries(observer[type])) {
+        assert.equal(index, indexes.get(type + "/" + key));
+        assert.equal(Array.isArray(index) ? index.length : index.size, 0);
+    }
+}
+// Reuse the cleared observer; empty cleanup is harmless.
+observer.removeObserver();
+const next = register("again", ".active");
+assert.notEqual(next, replacement);
+calls.length = 0;
+observer.executeCallbacks({ type: "addedNodes", target });
+assert.deepEqual(calls, ["again"]);
+cleanup(["again"]);
+
 console.log("Batched registration cleanup: passed.");
