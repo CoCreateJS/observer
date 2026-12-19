@@ -515,20 +515,15 @@ observer.prototype.executeCallbacks = function (mutation) {
         const id = target.id;
         const classes = target.classList;
         const attributes = target.attributes;
-        const attributeCallbackIds = [];
+        let attributeCallbackIds;
 
-        // For attribute mutations, filter based on the specific attribute name
+        // Keep the eligible callback IDs as a set for constant-time membership checks.
         if (mutation.type === "attributes") {
-            attributeCallbackIds.push(
-                ...new Set([
-                    ...(targetMap.attributeFilter.get(mutation.attributeName) ||
-                        []),
-                    ...(targetMap.attributeFilter.get("") || [])
-                ])
-            );
-            if (!attributeCallbackIds.length) {
-                return;
-            }
+            attributeCallbackIds = new Set([
+                ...(targetMap.attributeFilter.get(mutation.attributeName) || []),
+                ...(targetMap.attributeFilter.get("") || [])
+            ]);
+            if (!attributeCallbackIds.size) return;
         }
 
         const matchingRegistrations = [];
@@ -579,7 +574,7 @@ observer.prototype.executeCallbacks = function (mutation) {
             for (const config of undefinedConfigs) {
                 if (
                     mutation.type === "attributes" &&
-                    !attributeCallbackIds.includes(config.id)
+                    !attributeCallbackIds.has(config.id)
                 )
                     continue;
 
@@ -603,7 +598,7 @@ observer.prototype.executeCallbacks = function (mutation) {
                 if (
                     executedConfigIds.has(registration.id) ||
                     (mutation.type === "attributes" &&
-                        !attributeCallbackIds.includes(registration.id))
+                        !attributeCallbackIds.has(registration.id))
                 ) {
                     continue;
                 }
@@ -626,7 +621,7 @@ observer.prototype.executeCallbacks = function (mutation) {
                     if (
                         executedConfigIds.has(configId) ||
                         (mutation.type === "attributes" &&
-                            !attributeCallbackIds.includes(configId))
+                            !attributeCallbackIds.has(configId))
                     ) {
                         continue;
                     }
