@@ -139,7 +139,7 @@ observer.prototype.init = function (config) {
         }
 
         if (conf.selector) {
-            conf.generatedIds = [];
+            conf.selectors = [];
             this.parseSelector(conf);
         } else {
             // If no selector is provided, add to the 'undefined' bucket (global listener)
@@ -188,9 +188,9 @@ observer.prototype.parseSelector = function (config) {
             continue;
         }
 
-        const generatedId = `${compoundSelectors.length}-${config.id}-${parts.length}`;
-        config.generatedIds.push(generatedId);
-        compoundSelectors.push({ generatedId, parts });
+        const registration = { id: config.id, count: parts.length };
+        config.selectors.push(registration);
+        compoundSelectors.push({ registration, parts });
     }
 
     for (const observerType of config.types) {
@@ -204,12 +204,12 @@ observer.prototype.parseSelector = function (config) {
             }
         }
 
-        for (const { generatedId, parts } of compoundSelectors) {
+        for (const { registration, parts } of compoundSelectors) {
             for (const part of parts) {
                 if (!targetMap[part.type].has(part.name)) {
-                    targetMap[part.type].set(part.name, [generatedId]);
+                    targetMap[part.type].set(part.name, [registration]);
                 } else {
-                    targetMap[part.type].get(part.name).push(generatedId);
+                    targetMap[part.type].get(part.name).push(registration);
                 }
             }
         }
@@ -411,7 +411,7 @@ observer.prototype.processMutations = function (mutationsList) {
                         mutationId
                     )
                 );
-                
+
                 // Handle Added Nodes
                 if (mutation.addedNodes.length > 0) {
                     for (const addedNode of mutation.addedNodes) {
@@ -443,7 +443,7 @@ observer.prototype.processMutations = function (mutationsList) {
                         }
                     }
                 }
-                
+
                 // Handle Removed Nodes
                 if (mutation.removedNodes.length > 0) {
                     for (const removedNode of mutation.removedNodes) {
@@ -570,23 +570,23 @@ observer.prototype.executeCallbacks = function (mutation) {
             }
         }
 
-        const matchingCallbackIds = [];
+        const matchingRegistrations = [];
 
         // 1. Collect potential matches from Tag Name map
         if (tag && targetMap.tagName.has(tag)) {
-            matchingCallbackIds.push(...targetMap.tagName.get(tag));
+            matchingRegistrations.push(...targetMap.tagName.get(tag));
         }
-        
+
         // 2. Collect potential matches from ID map
         if (id && targetMap.id.has(id)) {
-            matchingCallbackIds.push(...targetMap.id.get(id));
+            matchingRegistrations.push(...targetMap.id.get(id));
         }
 
         // 3. Collect potential matches from Class map
         if (classes) {
             for (const className of classes) {
                 if (targetMap.class.has(className)) {
-                    matchingCallbackIds.push(...targetMap.class.get(className));
+                    matchingRegistrations.push(...targetMap.class.get(className));
                 }
             }
         }
@@ -598,12 +598,12 @@ observer.prototype.executeCallbacks = function (mutation) {
                 const attrStringNameValue = `${attr.name}="${attr.value}"`;
 
                 if (targetMap.attribute.has(attrStringName)) {
-                    matchingCallbackIds.push(
+                    matchingRegistrations.push(
                         ...targetMap.attribute.get(attrStringName)
                     );
                 }
                 if (targetMap.attribute.has(attrStringNameValue)) {
-                    matchingCallbackIds.push(
+                    matchingRegistrations.push(
                         ...targetMap.attribute.get(attrStringNameValue)
                     );
                 }
@@ -627,32 +627,32 @@ observer.prototype.executeCallbacks = function (mutation) {
             }
         }
 
-        const callbackCounts = {};
+        if (matchingRegistrations.length) {
+            // Count each shared selector registration without constructing or parsing IDs.
+            const callbackCounts = new Map();
 
-        // Count callback occurrences to match compound selectors (e.g., div.class#id)
-        for (const matchingCallbackId of matchingCallbackIds) {
-            callbackCounts[matchingCallbackId] =
-                (callbackCounts[matchingCallbackId] || 0) + 1;
-        }
-
-        // B. Execute callbacks for selector-based matches - Medium
-        for (const id in callbackCounts) {
-            const idParts = id.split("-");
-            if (
-                executedConfigIds.has(idParts[1]) ||
-                (mutation.type === "attributes" &&
-                    !attributeCallbackIds.includes(idParts[1]))
-            ) {
-                continue;
+            for (const registration of matchingRegistrations) {
+                callbackCounts.set(
+                    registration,
+                    (callbackCounts.get(registration) || 0) + 1
+                );
             }
 
-            // Verify if all parts of the compound selector matched
-            const partsCount = parseInt(idParts[2]);
-            if (callbackCounts[id] === partsCount) {
-                const config = this.configs.get(idParts[1]);
-                if (config) {
-                    executedConfigIds.add(config.id);
-                    config.callback(mutation);
+            for (const [registration, count] of callbackCounts) {
+                if (
+                    executedConfigIds.has(registration.id) ||
+                    (mutation.type === "attributes" &&
+                        !attributeCallbackIds.includes(registration.id))
+                ) {
+                    continue;
+                }
+
+                if (count === registration.count) {
+                    const config = this.configs.get(registration.id);
+                    if (config) {
+                        executedConfigIds.add(config.id);
+                        config.callback(mutation);
+                    }
                 }
             }
         }
@@ -749,9 +749,9 @@ observer.prototype.removeObserver = function () {
                                 }
                             }
                         } else {
-                            for (const generatedId of config.generatedIds ||
+                            for (const registration of config.selectors ||
                                 []) {
-                                const index = value.indexOf(generatedId);
+                                const index = value.indexOf(registration);
                                 if (index !== -1) {
                                     value.splice(index, 1);
                                     if (value.length === 0) {
