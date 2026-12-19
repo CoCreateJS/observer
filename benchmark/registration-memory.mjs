@@ -1,4 +1,4 @@
-// Run: node --expose-gc benchmark/registration-memory.mjs BASELINE_SOURCE CANDIDATE_SOURCE [size]
+// Run: node --expose-gc benchmark/registration-memory.mjs BASELINE_SOURCE CANDIDATE_SOURCE [size] [single|multi]
 // Mock DOM; measures retained heap with live registrations, not browser memory.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -10,6 +10,8 @@ if (!global.gc || !process.argv[2] || !process.argv[3]) throw Error("Provide --e
 const load = async path => (await import("data:text/javascript;base64," + fs.readFileSync(path).toString("base64"))).default.constructor;
 const baseline = await load(process.argv[2]), candidate = await load(process.argv[3]);
 const size = Number(process.argv[4] || 10000);
+const mode = process.argv[5] || "multi";
+if (!["single", "multi"].includes(mode)) throw Error("Expected single or multi");
 const median = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
 const gc = () => { global.gc(); global.gc(); };
 const selector = (kind, i) => {
@@ -27,7 +29,7 @@ function sample(Observer, kind) {
     const observer = new Observer(document);
     const start = performance.now();
     for (let i = 0; i < size; i++) {
-        observer.init({ name: "reg-" + i, types: ["addedNodes", "attributes"],
+        observer.init({ name: "reg-" + i, types: mode === "single" ? ["addedNodes"] : ["addedNodes", "attributes"],
             selector: selector(kind, i), attributeFilter: ["array"], callback });
     }
     const registerMs = performance.now() - start;
@@ -55,7 +57,7 @@ for (const kind of ["simple-unique", "simple-shared", "compound-unique", "compou
         if (i % 2) { b.push(sample(candidate, kind)); a.push(sample(baseline, kind)); }
         else { a.push(sample(baseline, kind)); b.push(sample(candidate, kind)); }
     }
-    const result = { kind, size };
+    const result = { kind, size, mode };
     for (const key of Object.keys(a[0])) result[key] = [median(a.map(x => x[key])), median(b.map(x => x[key]))];
     console.log(JSON.stringify(result));
 }
