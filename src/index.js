@@ -14,6 +14,7 @@ function observer(doc) {
 
     /** @type {number} Unique index counter for native mutation records. */
     this.mutationIndex = 0;
+    this.selectorIndex = 0;
 
     /** @type {Map<string, object>} Map of configuration objects by their generated ID. */
     this.configs = new Map();
@@ -152,8 +153,7 @@ observer.prototype.parseSelector = function (config) {
             continue;
         }
 
-        const registration = { id: config.id, count: parts.length };
-        compoundSelectors.push({ registration, parts });
+        compoundSelectors.push({ id: config.id, selector, parts, order: ++this.selectorIndex });
     }
 
     // Only track complex callbacks that may occur in more than one bucket entry.
@@ -162,20 +162,99 @@ observer.prototype.parseSelector = function (config) {
             (config.types.length > 1 && new Set(config.types).size !== config.types.length);
     }
 
-    for (const observerType of config.types) {
+    const observerTypes = config.types.length > 1 ? new Set(config.types) : config.types;
+    for (const observerType of observerTypes) {
         const targetMap = this[observerType];
 
         for (const selector of complexSelectors) {
             addIndexEntry(targetMap.complexSelectors, selector, config.id);
         }
 
-        for (const { registration, parts } of compoundSelectors) {
-            for (const part of parts) {
-                addIndexEntry(targetMap[part.type], part.name, registration);
-            }
+        for (const registration of compoundSelectors) {
+            const anchor = selectAnchor(registration.parts, targetMap);
+            addIndexEntry(targetMap[anchor.type], anchor.name, registration);
         }
     }
 };
+
+const anchorPriority = { id: 0, class: 1, attribute: 2, tagName: 3 };
+
+function selectAnchor(parts, index) {
+    let anchor = parts[0];
+    let size = index[anchor.type].get(anchor.name)?.length || 0;
+    for (let i = 1; i < parts.length; i++) {
+        const part = parts[i];
+        const nextSize = index[part.type].get(part.name)?.length || 0;
+        if (nextSize < size || (nextSize === size && anchorPriority[part.type] < anchorPriority[anchor.type])) {
+            anchor = part;
+            size = nextSize;
+        }
+    }
+    return anchor;
+}
+
+// Verify the complete compound against the pre-callback element snapshot.
+// The earliest matching property reproduces the previous bucket traversal order.
+function matchIndexed(registrations, tag, id, classes, attributes) {
+    if (!registrations.some(registration => registration.parts.length > 1)) return;
+
+    const ranks = {
+        tagName: new Map(), id: new Map(), class: new Map(), attribute: new Map()
+    };
+    let rank = 0;
+    if (tag) ranks.tagName.set(tag, rank++);
+    if (id) ranks.id.set(id, rank++);
+    if (classes) {
+        for (const name of classes) ranks.class.set(name, rank++);
+    }
+    if (attributes) {
+        for (const attribute of Array.from(attributes)) {
+            ranks.attribute.set(attribute.name, rank++);
+            ranks.attribute.set(`${attribute.name}="${attribute.value}"`, rank++);
+        }
+    }
+
+    // A shared selector bucket only needs one verification, and its order is already correct.
+    const firstRegistration = registrations[0];
+    if (registrations.every(registration => registration.selector === firstRegistration.selector)) {
+        if (getFirstRank(firstRegistration.parts, ranks) === -1) registrations.length = 0;
+        return;
+    }
+
+    const order = new Map();
+    let write = 0;
+    let previousRank = -1;
+    let previousOrder = -1;
+    let sort = false;
+
+    for (const registration of registrations) {
+        let first = order.get(registration.selector);
+        if (first === undefined) {
+            first = getFirstRank(registration.parts, ranks);
+            order.set(registration.selector, first);
+        }
+        if (first === -1) continue;
+
+        if (first < previousRank || (first === previousRank && registration.order < previousOrder)) sort = true;
+        previousRank = first;
+        previousOrder = registration.order;
+        registrations[write++] = registration;
+    }
+    registrations.length = write;
+    if (sort) {
+        registrations.sort((a, b) => order.get(a.selector) - order.get(b.selector) || a.order - b.order);
+    }
+}
+
+function getFirstRank(parts, ranks) {
+    let first = Infinity;
+    for (const part of parts) {
+        const position = ranks[part.type].get(part.name);
+        if (position === undefined) return -1;
+        if (position < first) first = position;
+    }
+    return first;
+}
 
 function splitSelectorList(selector) {
     const selectors = [];
@@ -566,6 +645,10 @@ observer.prototype.executeCallbacks = function (mutation) {
             }
         }
 
+        if (matchingRegistrations.length) {
+            matchIndexed(matchingRegistrations, tag, id, classes, attributes);
+        }
+
         const executedConfigIds = new Set(); // Track executed config IDs to prevent duplicates
 
         // A. Execute callbacks for 'undefined' selectors (Global listeners) - Fastest
@@ -583,33 +666,17 @@ observer.prototype.executeCallbacks = function (mutation) {
             }
         }
 
-        if (matchingRegistrations.length) {
-            // Count each shared selector registration without constructing or parsing IDs.
-            const callbackCounts = new Map();
+        for (const registration of matchingRegistrations) {
+            if (
+                executedConfigIds.has(registration.id) ||
+                (mutation.type === "attributes" &&
+                    !attributeCallbackIds.has(registration.id))
+            ) continue;
 
-            for (const registration of matchingRegistrations) {
-                callbackCounts.set(
-                    registration,
-                    (callbackCounts.get(registration) || 0) + 1
-                );
-            }
-
-            for (const [registration, count] of callbackCounts) {
-                if (
-                    executedConfigIds.has(registration.id) ||
-                    (mutation.type === "attributes" &&
-                        !attributeCallbackIds.has(registration.id))
-                ) {
-                    continue;
-                }
-
-                if (count === registration.count) {
-                    const config = this.configs.get(registration.id);
-                    if (config) {
-                        executedConfigIds.add(config.id);
-                        config.callback(mutation);
-                    }
-                }
+            const config = this.configs.get(registration.id);
+            if (config) {
+                executedConfigIds.add(config.id);
+                config.callback(mutation);
             }
         }
 
