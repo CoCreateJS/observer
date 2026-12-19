@@ -167,7 +167,14 @@ observer.prototype.parseSelector = function (config) {
         const targetMap = this[observerType];
 
         for (const selector of complexSelectors) {
-            addIndexEntry(targetMap.complexSelectors, selector, config.id);
+            const bucket = targetMap.complexSelectors.get(selector);
+            if (bucket) {
+                bucket.push(config.id);
+            } else {
+                const ids = [config.id];
+                ids.anchor = getComplexAnchor(selector);
+                targetMap.complexSelectors.set(selector, ids);
+            }
         }
 
         for (const registration of compoundSelectors) {
@@ -254,6 +261,41 @@ function getFirstRank(parts, ranks) {
         if (position < first) first = position;
     }
     return first;
+}
+
+// Only optimize chains of plain ASCII compounds. Anything ambiguous remains native-only.
+const plainCompound = /^(?:[a-zA-Z][\w-]*)?(?:#[a-zA-Z_][\w-]*)?(?:\.[a-zA-Z_][\w-]*)*(?:\[[a-zA-Z_][\w-]*\])?$/;
+
+function getComplexAnchor(selector) {
+    const compounds = selector.split(/[ \t\r\n\f]*[>+~][ \t\r\n\f]*|[ \t\r\n\f]+/);
+    if (compounds.length < 2 || compounds.some(part => !part || !plainCompound.test(part))) return;
+
+    const parts = parseSimpleSelector(compounds[compounds.length - 1]);
+    if (!parts) return;
+
+    let anchor = parts[0];
+    for (const part of parts) {
+        if (anchorPriority[part.type] < anchorPriority[anchor.type]) anchor = part;
+    }
+    return anchor;
+}
+
+function matchesAnchor(target, anchor) {
+    if (anchor.type === "tagName") return target.tagName?.toLowerCase() === anchor.name;
+
+    // ID and class matching may be ASCII case-insensitive in a quirks-mode document.
+    if (anchor.type === "id" || anchor.type === "class") {
+        if (target.ownerDocument?.compatMode === "BackCompat") return true;
+        if (anchor.type === "id") return target.id === anchor.name;
+        const classes = target.classList;
+        return classes?.contains ? classes.contains(anchor.name) : classes?.includes(anchor.name);
+    }
+
+    if (target.hasAttribute) return target.hasAttribute(anchor.name);
+    for (const attribute of target.attributes || []) {
+        if (attribute.name === anchor.name) return true;
+    }
+    return false;
 }
 
 function splitSelectorList(selector) {
@@ -684,6 +726,7 @@ observer.prototype.executeCallbacks = function (mutation) {
         const complexSelectors = targetMap.complexSelectors;
         if (complexSelectors) {
             for (const [selector, configIds] of complexSelectors) {
+                if (configIds.anchor && !matchesAnchor(target, configIds.anchor)) continue;
                 for (const configId of configIds) {
                     if (
                         executedConfigIds.has(configId) ||
