@@ -147,7 +147,43 @@ function testDispatchOrder() {
     assert.deepEqual(order, ["first"]);
 }
 
+function testAttributeFilterMembership() {
+    const observer = new Observer(document);
+    const target = new MockElement("item", ["active"], [{ name: "array", value: "users" }]);
+    target.matches = selector => selector === "main .active";
+    const calls = [];
+
+    observer.init([
+        { name: "global", types: "attributes", callback: () => calls.push("global") },
+        { name: "exact", types: "attributes", selector: ".active", attributeFilter: ["array", "array"], callback: () => calls.push("exact") },
+        { name: "wildcard", types: "attributes", selector: ".active", attributeFilter: [], callback: () => calls.push("wildcard") },
+        { name: "both", types: "attributes", selector: "[array]", attributeFilter: ["array", ""], callback: () => calls.push("both") },
+        { name: "other", types: "attributes", selector: ".active", attributeFilter: ["key"], callback: () => calls.push("other") },
+        { name: "complex", types: "attributes", selector: "main .active", attributeFilter: ["array"], callback: () => calls.push("complex") },
+        { name: "added", types: "addedNodes", selector: ".active", callback: () => calls.push("added") }
+    ]);
+
+    observer.executeCallbacks({ type: "attributes", target, attributeName: "array" });
+    assert.deepEqual(calls, ["global", "exact", "wildcard", "both", "complex"]);
+    calls.length = 0;
+    observer.executeCallbacks({ type: "attributes", target, attributeName: "key" });
+    assert.deepEqual(calls, ["global", "wildcard", "other", "both"]);
+    calls.length = 0;
+    observer.executeCallbacks({ type: "attributes", target, attributeName: "unregistered" });
+    assert.deepEqual(calls, ["global", "wildcard", "both"]);
+    calls.length = 0;
+    observer.executeCallbacks({ type: "addedNodes", target });
+    assert.deepEqual(calls, ["added"]);
+
+    const filtered = new Observer(document);
+    filtered.init({ types: "attributes", selector: ".active", attributeFilter: ["key"], callback: () => calls.push("unexpected") });
+    calls.length = 0;
+    filtered.executeCallbacks({ type: "attributes", target, attributeName: "array" });
+    assert.deepEqual(calls, []);
+}
+
 testMoves();
 testAttributeAndText();
 testDispatchOrder();
+testAttributeFilterMembership();
 console.log("Observer contract: move, payload, filtering and dispatch-order checks passed.");
