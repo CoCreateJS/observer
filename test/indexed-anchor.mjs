@@ -118,4 +118,19 @@ for (let i = 0; i < 12; i++) shared.init({ types: "addedNodes", selector: "input
 shared.executeCallbacks({ type: "addedNodes", target });
 assert.deepEqual(sharedTrace, Array.from({ length: 12 }, (_, i) => i));
 
+const cache = new instance.constructor(document);
+for (let i = 0; i < 12; i++) cache.init({ name: "cache" + i, types: ["addedNodes", "attributes"], selector: "input.active[array]", callback() {} });
+for (const type of ["addedNodes", "attributes"]) {
+    const metadata = cache[type].compounds.get("input.active[array]");
+    assert.equal(metadata.count, 12);
+    const bucket = cache[type][metadata.parts[metadata.anchor]].get(metadata.parts[metadata.anchor + 1]);
+    assert.equal(bucket.length, 12);
+    assert.ok(bucket.every(entry => entry.parts === metadata.parts));
+}
+cache.init({ types: "addedNodes", selector: ".other", callback() {} });
+for (let i = 0; i < 12; i++) cache.uninit("cache" + i);
+clearTimeout(cache.debounceTimer);
+cache.removeObserver();
+assert.equal(cache.addedNodes.compounds.size, 0);
+assert.equal(cache.attributes.compounds.size, 0);
 console.log("Single-anchor indexing: passed.");
