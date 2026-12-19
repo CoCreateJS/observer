@@ -194,7 +194,8 @@ observer.prototype.parseSelector = function (config, initializing = false) {
         const targetMap = this[observerType];
 
         for (const selector of complexSelectors) {
-            addIndexEntry(targetMap.complexSelectors, selector, config.id, locations);
+            const bucket = addIndexEntry(targetMap.complexSelectors, selector, config.id, locations);
+            if (bucket.length === 1) bucket.operator = /^\$document(?:\s|$)/.test(selector);
         }
 
         for (const { entry, parts } of compoundSelectors) {
@@ -673,7 +674,7 @@ observer.prototype.executeCallbacks = function (mutation) {
         if (complexSelectors) {
             const filterComplex = complexSelectors.size >= complexAnchorThreshold;
             for (const [selector, configIds] of complexSelectors) {
-                const operator = /^\$document(?:\s|$)/.test(selector);
+                const operator = configIds.operator;
                 if (filterComplex && !operator) {
                     if (configIds.anchor === undefined) configIds.anchor = getComplexAnchor(selector) || null;
                     if (configIds.anchor && !matchesAnchor(target, configIds.anchor)) continue;
