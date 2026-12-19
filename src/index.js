@@ -677,11 +677,20 @@ observer.prototype.uninit = function (name) {
     }
     this.configs.delete(config.id);
 
-    clearTimeout(this.debounceTimer);
-    this.debounceTimer = setTimeout(() => {
-        this.debounceTimer = null;
-        this.removeObserver();
-    }, 1000);
+    // Keep one timer per observer. Later removals move the trailing deadline.
+    this.cleanupDeadline = performance.now() + 1000;
+    if (this.debounceTimer == null) {
+        const cleanup = () => {
+            const remaining = this.cleanupDeadline - performance.now();
+            if (remaining > 0) {
+                this.debounceTimer = setTimeout(cleanup, Math.ceil(remaining));
+                return;
+            }
+            this.debounceTimer = null;
+            this.removeObserver();
+        };
+        this.debounceTimer = setTimeout(cleanup, 1000);
+    }
 };
 
 /**
@@ -693,6 +702,11 @@ observer.prototype.uninit = function (name) {
  * @environment client
  */
 observer.prototype.removeObserver = function () {
+    // Explicit cleanup also releases the scheduled timer.
+    if (this.debounceTimer != null) {
+        clearTimeout(this.debounceTimer);
+        this.debounceTimer = null;
+    }
     const removedIds = this.pendingRemovals;
     if (!removedIds.size) return;
 
