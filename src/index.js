@@ -673,6 +673,7 @@ observer.prototype.executeCallbacks = function (mutation) {
                     if (target.matches(selector)) {
                         const config = this.configs.get(configId);
                         if (config) {
+                            executedConfigIds.add(configId);
                             config.callback(mutation);
                         }
                     }
