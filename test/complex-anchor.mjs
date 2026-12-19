@@ -39,7 +39,13 @@ register("second", "main > input.active");
 register("later", "main .later");
 register("pseudo", "main :is(.active, .other)");
 register("quoted", 'main input[type="text"]');
+// Cross the distinct-selector threshold, but do not add any native matches.
+for (let i = 0; i < 256; i++) register("filler-" + i, "main .never-" + i);
+const groups = observer.addedNodes.complexSelectors;
+assert.equal(groups.get("main .missing").anchor, undefined);
 observer.executeCallbacks({ type: "addedNodes", target });
+assert.equal(groups.get("main .missing").anchor.name, "missing");
+assert.equal(groups.get("main :is(.active, .other)").anchor, null);
 assert.deepEqual(calls, ["first", "later", "pseudo", "quoted"]);
 assert.deepEqual(native, [
     "main > input.active", "main > input.active", "main .later",
@@ -52,12 +58,13 @@ const quirksCalls = [];
 const element = {
     ...target, id: "ITEM", classList: ["ACTIVE"],
     ownerDocument: { compatMode: "BackCompat" },
-    matches: () => true
+    matches: selector => selector === "main #item" || selector === "main .active"
 };
 quirks.init([
     { types: "addedNodes", selector: "main #item", callback: () => quirksCalls.push("id") },
     { types: "addedNodes", selector: "main .active", callback: () => quirksCalls.push("class") }
 ]);
+for (let i = 0; i < 256; i++) quirks.init({ types: "addedNodes", selector: "main .never-" + i, callback: () => assert.fail("unexpected match") });
 quirks.executeCallbacks({ type: "addedNodes", target: element });
 assert.deepEqual(quirksCalls, ["id", "class"]);
 
@@ -66,4 +73,27 @@ observer.uninit("missing-class");
 clearTimeout(observer.debounceTimer);
 observer.removeObserver();
 assert.ok(!observer.addedNodes.complexSelectors.has("main .missing"));
+// Small and dense registries stay native-only, regardless of callback count.
+const small = new Observer(document);
+let smallNative = 0, smallCallbacks = 0;
+const smallTarget = { ...target, matches: selector => { smallNative++; return selector === "main .present"; } };
+for (let i = 0; i < 1000; i++) small.init({ types: "addedNodes", selector: "main .present", callback: () => smallCallbacks++ });
+small.init({ types: "addedNodes", selector: "main .absent", callback: () => assert.fail("unexpected match") });
+small.executeCallbacks({ type: "addedNodes", target: smallTarget });
+assert.equal(smallNative, 1001);
+assert.equal(smallCallbacks, 1000);
+assert.equal(small.addedNodes.complexSelectors.get("main .present").anchor, undefined);
+
+// A registry that crosses the threshold enables filtering; shrinking it bypasses filtering again.
+const adaptive = new Observer(document);
+let adaptiveNative = 0;
+const adaptiveTarget = { ...target, matches: () => { adaptiveNative++; return false; } };
+for (let i = 0; i < 256; i++) adaptive.init({ name: "adaptive-" + i, types: "addedNodes", selector: "main .never-" + i, callback: () => assert.fail("unexpected match") });
+adaptive.executeCallbacks({ type: "addedNodes", target: adaptiveTarget });
+assert.equal(adaptiveNative, 0);
+adaptive.uninit("adaptive-0");
+clearTimeout(adaptive.debounceTimer);
+adaptive.removeObserver();
+adaptive.executeCallbacks({ type: "addedNodes", target: adaptiveTarget });
+assert.equal(adaptiveNative, 255);
 console.log("Complex selector anchors: passed.");
