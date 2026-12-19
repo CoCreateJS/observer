@@ -21,62 +21,11 @@ function observer(doc) {
     /** @type {Map<string, object>} Map of configuration objects by their user-provided name. */
     this.configByName = new Map();
 
-    /**
-     * Storage structure for 'childList' mutations.
-     * Separates listeners by selector type (id, class, tagName, etc.) for O(1) lookup.
-     */
-    this.childList = {
-        undefined: [],
-        complexSelectors: new Map(),
-        tagName: new Map(),
-        id: new Map(),
-        class: new Map(),
-        attribute: new Map()
-    };
-
-    /** Storage structure for 'addedNodes' specific logic. */
-    this.addedNodes = {
-        undefined: [],
-        complexSelectors: new Map(),
-        tagName: new Map(),
-        id: new Map(),
-        class: new Map(),
-        attribute: new Map()
-    };
-
-    /** Storage structure for 'removedNodes' specific logic. */
-    this.removedNodes = {
-        undefined: [],
-        complexSelectors: new Map(),
-        tagName: new Map(),
-        id: new Map(),
-        class: new Map(),
-        attribute: new Map()
-    };
-
-    /**
-     * Storage structure for 'attributes' mutations.
-     * Includes an additional 'attributeFilter' map for specific attribute names.
-     */
-    this.attributes = {
-        undefined: [],
-        complexSelectors: new Map(),
-        tagName: new Map(),
-        id: new Map(),
-        class: new Map(),
-        attribute: new Map(),
-        attributeFilter: new Map()
-    };
-
-    /** Storage structure for 'characterData' mutations. */
-    this.characterData = {
-        undefined: [],
-        complexSelectors: new Map(),
-        tagName: new Map(),
-        id: new Map(),
-        class: new Map(),
-        attribute: new Map()
-    };
+    // Each mutation type has independent selector indexes.
+    for (const type of ["childList", "addedNodes", "removedNodes", "attributes", "characterData"]) {
+        this[type] = createIndex();
+    }
+    this.attributes.attributeFilter = new Map();
 
     /** @type {Set<string>} Set of observer names scheduled for un-initialization. */
     this.unInintNames = new Set();
@@ -97,6 +46,26 @@ function observer(doc) {
         characterData: true,
         characterDataOldValue: true
     });
+}
+
+function createIndex() {
+    return {
+        undefined: [],
+        complexSelectors: new Map(),
+        tagName: new Map(),
+        id: new Map(),
+        class: new Map(),
+        attribute: new Map()
+    };
+}
+
+function addIndexEntry(index, key, entry) {
+    const bucket = index.get(key);
+    if (bucket) {
+        bucket.push(entry);
+    } else {
+        index.set(key, [entry]);
+    }
 }
 
 /**
@@ -157,11 +126,7 @@ observer.prototype.init = function (config) {
             let targetMap = this.attributes.attributeFilter;
             for (let i = 0; i < attributeFilter.length; i++) {
                 const attributeName = attributeFilter[i];
-                if (!targetMap.has(attributeName)) {
-                    targetMap.set(attributeName, [conf.id]);
-                } else {
-                    targetMap.get(attributeName).push(conf.id);
-                }
+                addIndexEntry(targetMap, attributeName, conf.id);
             }
         }
     }
@@ -201,20 +166,12 @@ observer.prototype.parseSelector = function (config) {
         const targetMap = this[observerType];
 
         for (const selector of complexSelectors) {
-            if (!targetMap.complexSelectors.has(selector)) {
-                targetMap.complexSelectors.set(selector, [config.id]);
-            } else {
-                targetMap.complexSelectors.get(selector).push(config.id);
-            }
+            addIndexEntry(targetMap.complexSelectors, selector, config.id);
         }
 
         for (const { registration, parts } of compoundSelectors) {
             for (const part of parts) {
-                if (!targetMap[part.type].has(part.name)) {
-                    targetMap[part.type].set(part.name, [registration]);
-                } else {
-                    targetMap[part.type].get(part.name).push(registration);
-                }
+                addIndexEntry(targetMap[part.type], part.name, registration);
             }
         }
     }
