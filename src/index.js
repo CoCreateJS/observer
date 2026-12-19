@@ -219,7 +219,8 @@ function matchIndexed(registrations, tag, id, classes, attributes) {
         for (const name of classes) ranks.class.set(name, rank++);
     }
     if (attributes) {
-        for (const attribute of Array.from(attributes)) {
+        for (let i = 0; i < attributes.length; i++) {
+            const attribute = attributes[i];
             ranks.attribute.set(attribute.name, rank++);
             ranks.attribute.set(`${attribute.name}="${attribute.value}"`, rank++);
         }
@@ -519,6 +520,12 @@ observer.prototype.everyElement = function everyElement(el, callback) {
     }
 };
 
+function collectBucket(registrations, index, key) {
+    const bucket = index.get(key);
+    if (!bucket) return;
+    for (const registration of bucket) registrations.push(registration);
+}
+
 /**
  * Executes the registered callbacks for a specific mutation.
  * Uses the optimized maps (tag, id, class) to quickly identify which configs match the target.
@@ -530,17 +537,13 @@ observer.prototype.everyElement = function everyElement(el, callback) {
  */
 observer.prototype.executeCallbacks = function (mutation) {
     try {
-        let target = mutation.target; 
-        // Ensure we are dealing with an Element node
-        if (target && target.nodeType !== Node.ELEMENT_NODE) {
-            target = target.parentElement;
-            if (target && target.nodeType !== Node.ELEMENT_NODE) {
-                return;
-            }
-        }
+        let target = mutation.target;
+        if (target?.nodeType !== Node.ELEMENT_NODE) target = target?.parentElement;
+        if (target?.nodeType !== Node.ELEMENT_NODE) return;
 
         const targetMap = this[mutation.type];
-        const tag = target.tagName && target.tagName.toLowerCase();
+        if (!targetMap) return;
+        const tag = target.tagName?.toLowerCase();
         const id = target.id;
         const classes = target.classList;
         const attributes = target.attributes;
@@ -548,50 +551,29 @@ observer.prototype.executeCallbacks = function (mutation) {
 
         // Keep the eligible callback IDs as a set for constant-time membership checks.
         if (mutation.type === "attributes") {
-            attributeCallbackIds = new Set([
-                ...(targetMap.attributeFilter.get(mutation.attributeName) || []),
-                ...(targetMap.attributeFilter.get("") || [])
-            ]);
-            if (!attributeCallbackIds.size) return;
+            const exact = targetMap.attributeFilter.get(mutation.attributeName);
+            const wildcard = targetMap.attributeFilter.get("");
+            if (!exact?.length && !wildcard?.length) return;
+
+            attributeCallbackIds = new Set(exact || wildcard);
+            if (exact && wildcard && exact !== wildcard) {
+                for (const id of wildcard) attributeCallbackIds.add(id);
+            }
         }
 
         const matchingRegistrations = [];
 
-        // 1. Collect potential matches from Tag Name map
-        if (tag && targetMap.tagName.has(tag)) {
-            matchingRegistrations.push(...targetMap.tagName.get(tag));
-        }
-
-        // 2. Collect potential matches from ID map
-        if (id && targetMap.id.has(id)) {
-            matchingRegistrations.push(...targetMap.id.get(id));
-        }
-
-        // 3. Collect potential matches from Class map
+        // Collect indexed candidates in tag, ID, class and attribute order.
+        if (tag) collectBucket(matchingRegistrations, targetMap.tagName, tag);
+        if (id) collectBucket(matchingRegistrations, targetMap.id, id);
         if (classes) {
-            for (const className of classes) {
-                if (targetMap.class.has(className)) {
-                    matchingRegistrations.push(...targetMap.class.get(className));
-                }
-            }
+            for (const name of classes) collectBucket(matchingRegistrations, targetMap.class, name);
         }
-
-        // 4. Collect potential matches from Attribute presence/value map
         if (attributes) {
-            for (const attr of Array.from(attributes)) {
-                const attrStringName = attr.name;
-                const attrStringNameValue = `${attr.name}="${attr.value}"`;
-
-                if (targetMap.attribute.has(attrStringName)) {
-                    matchingRegistrations.push(
-                        ...targetMap.attribute.get(attrStringName)
-                    );
-                }
-                if (targetMap.attribute.has(attrStringNameValue)) {
-                    matchingRegistrations.push(
-                        ...targetMap.attribute.get(attrStringNameValue)
-                    );
-                }
+            for (let i = 0; i < attributes.length; i++) {
+                const attribute = attributes[i];
+                collectBucket(matchingRegistrations, targetMap.attribute, attribute.name);
+                collectBucket(matchingRegistrations, targetMap.attribute, `${attribute.name}="${attribute.value}"`);
             }
         }
 
