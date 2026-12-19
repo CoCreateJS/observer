@@ -53,7 +53,6 @@ function createIndex() {
     return {
         undefined: [],
         complexSelectors: new Map(),
-        compounds: new Map(),
         tagName: new Map(),
         id: new Map(),
         class: new Map(),
@@ -197,19 +196,8 @@ observer.prototype.parseSelector = function (config, initializing = false) {
         }
 
         for (const { entry, parts } of compoundSelectors) {
-            if (parts.length === 2) {
-                addIndexEntry(targetMap[parts[0]], parts[1], entry, locations);
-                continue;
-            }
-            let metadata = targetMap.compounds.get(entry.selector);
-            if (!metadata) {
-                metadata = { parts, anchor: selectAnchor(parts, targetMap), count: 0, index: targetMap.compounds };
-                targetMap.compounds.set(entry.selector, metadata);
-            }
-            metadata.count++;
-            const anchor = metadata.anchor;
-            addIndexEntry(targetMap[metadata.parts[anchor]], metadata.parts[anchor + 1],
-                { ...entry, parts: metadata.parts, metadata }, locations);
+            const anchor = parts.length === 2 ? 0 : selectAnchor(parts, targetMap);
+            addIndexEntry(targetMap[parts[anchor]], parts[anchor + 1], entry, locations);
         }
     }
 };
@@ -819,11 +807,7 @@ function removeRegistrations(entries, removedIds) {
     let write = 0;
     for (let read = 0; read < entries.length; read++) {
         const entry = entries[read];
-        if (removedIds.has(typeof entry === "string" ? entry : entry.id)) {
-            const metadata = entry.metadata;
-            if (metadata && --metadata.count === 0) metadata.index.delete(entry.selector);
-            continue;
-        }
+        if (removedIds.has(typeof entry === "string" ? entry : entry.id)) continue;
         if (write !== read) entries[write] = entry;
         write++;
     }
