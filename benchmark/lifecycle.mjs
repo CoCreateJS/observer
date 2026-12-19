@@ -73,10 +73,18 @@ function sample(Observer, kind, size) {
     empty(individual.observer);
 
     const all = prepare(Observer, kind, size, false);
-    const full = cleanup(all.observer, 0, size);
+    const start = performance.now();
+    for (let i = 0; i < size; i++) all.observer.uninit("observer-" + i);
+    clearTimeout(all.observer.debounceTimer);
+    const sweepStart = performance.now();
+    all.observer.removeObserver();
+    const end = performance.now();
+    const full = end - start;
+    const fullUninit = sweepStart - start;
+    const fullSweep = end - sweepStart;
     empty(all.observer);
 
-    return { batchRegister: batch.register, individualRegister: individual.register, one, partial, remaining, repeated, full };
+    return { batchRegister: batch.register, individualRegister: individual.register, one, partial, remaining, repeated, full, fullUninit, fullSweep };
 }
 
 function median(values) {
