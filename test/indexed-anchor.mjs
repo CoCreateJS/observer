@@ -69,4 +69,53 @@ trace.length = 0;
 mixed.executeCallbacks({ type: "addedNodes", target });
 assert.deepEqual(trace, expected.filter(name => name !== "class-first" && name !== "compound-first"));
 
+// Mixed buckets retain raw IDs alongside compound records. Verify removal in
+// both directions and numeric registration order across ID digit boundaries.
+const direct = new instance.constructor(document);
+const directTrace = [];
+const registerDirect = (name, selector) => {
+    const config = { name, types: "addedNodes", selector, callback: () => directTrace.push(name) };
+    direct.init(config);
+    return config;
+};
+const older = registerDirect("older", ".unused");
+const later = registerDirect("later", ".unused");
+for (let i = 0; i < 8; i++) registerDirect("filler" + i, ".unused-" + i);
+const simple = registerDirect("simple", ".active");
+registerDirect("tag", "input");
+const compound = registerDirect("compound", "input.active");
+const activeBucket = direct.addedNodes.class.get("active");
+assert.equal(activeBucket[0], simple.id);
+assert.equal(activeBucket[1].id, compound.id);
+direct.executeCallbacks({ type: "addedNodes", target });
+assert.deepEqual(directTrace, ["tag", "compound", "simple"]);
+directTrace.length = 0;
+// Explicit parseSelector calls should follow current insertion order, not the
+// original config IDs; both share the earliest tag rank with existing entries.
+later.selector = "input.active";
+direct.parseSelector(later);
+older.selector = "input";
+direct.parseSelector(older);
+direct.executeCallbacks({ type: "addedNodes", target });
+assert.deepEqual(directTrace, ["tag", "compound", "later", "older", "simple"]);
+directTrace.length = 0;
+direct.uninit("simple");
+clearTimeout(direct.debounceTimer);
+direct.removeObserver();
+assert.ok(!direct.addedNodes.class.get("active").includes(simple.id));
+assert.ok(direct.addedNodes.class.get("active").some(entry => entry.id === compound.id));
+direct.uninit("compound");
+clearTimeout(direct.debounceTimer);
+direct.removeObserver();
+direct.executeCallbacks({ type: "addedNodes", target });
+assert.deepEqual(directTrace, ["tag", "later", "older"]);
+
+// Identical compounds can use different anchors as buckets become occupied.
+// Their callback order must still follow registration order.
+const shared = new instance.constructor(document);
+const sharedTrace = [];
+for (let i = 0; i < 12; i++) shared.init({ types: "addedNodes", selector: "input.active[array]", callback: () => sharedTrace.push(i) });
+shared.executeCallbacks({ type: "addedNodes", target });
+assert.deepEqual(sharedTrace, Array.from({ length: 12 }, (_, i) => i));
+
 console.log("Single-anchor indexing: passed.");
