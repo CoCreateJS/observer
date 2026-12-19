@@ -118,7 +118,7 @@ observer.prototype.init = function (config) {
         }
 
         if (conf.selector) {
-            this.parseSelector(conf);
+            this.parseSelector(conf, true);
         } else {
             // If no selector is provided, add to the 'undefined' bucket (global listener)
             conf.types.forEach((type) => {
@@ -156,7 +156,7 @@ observer.prototype.init = function (config) {
  * @public
  * @environment client
  */
-observer.prototype.parseSelector = function (config) {
+observer.prototype.parseSelector = function (config, initializing = false) {
     const complexSelectors = [];
     const compoundSelectors = [];
     const locations = config[indexLocations];
@@ -168,11 +168,16 @@ observer.prototype.parseSelector = function (config) {
             continue;
         }
 
-        const order = ++this.selectorIndex;
+        // Direct IDs need no per-selector order: callback order follows init order.
+        // An explicit later parse retains its own insertion order.
+        const order = initializing ? this.index : this.index + 0.5;
+        const sequence = initializing ? 0 : ++this.selectorIndex;
         if (parts.length === 2) {
-            compoundSelectors.push({ id: config.id, selector, order, type: parts[0], name: parts[1] });
+            compoundSelectors.push({ entry: initializing ? config.id : { id: config.id, order, sequence }, parts });
         } else {
-            compoundSelectors.push({ id: config.id, selector, order, parts });
+            const entry = { id: config.id, selector, order, parts };
+            if (!initializing) entry.sequence = sequence;
+            compoundSelectors.push({ entry, parts });
         }
     }
 
@@ -190,14 +195,9 @@ observer.prototype.parseSelector = function (config) {
             addIndexEntry(targetMap.complexSelectors, selector, config.id, locations);
         }
 
-        for (const registration of compoundSelectors) {
-            if (registration.parts) {
-                const parts = registration.parts;
-                const anchor = selectAnchor(parts, targetMap);
-                addIndexEntry(targetMap[parts[anchor]], parts[anchor + 1], registration, locations);
-            } else {
-                addIndexEntry(targetMap[registration.type], registration.name, registration, locations);
-            }
+        for (const { entry, parts } of compoundSelectors) {
+            const anchor = parts.length === 2 ? 0 : selectAnchor(parts, targetMap);
+            addIndexEntry(targetMap[parts[anchor]], parts[anchor + 1], entry, locations);
         }
     }
 };
@@ -219,8 +219,16 @@ function selectAnchor(parts, index) {
 
 // Verify the complete compound against the pre-callback element snapshot.
 // The earliest matching property reproduces the previous bucket traversal order.
-function matchIndexed(registrations, tag, id, classes, attributes) {
-    if (!registrations.some(registration => registration.parts)) return;
+function matchIndexed(buckets, tag, id, classes, attributes) {
+    const registrations = [];
+    let compound = false;
+    for (let i = 0; i < buckets.length; i += 2) {
+        for (const entry of buckets[i]) {
+            if (entry.parts) compound = true;
+            registrations.push(entry);
+        }
+    }
+    if (!compound) return registrations;
 
     const ranks = {
         tagName: new Map(), id: new Map(), class: new Map(), attribute: new Map()
@@ -239,41 +247,76 @@ function matchIndexed(registrations, tag, id, classes, attributes) {
         }
     }
 
-    // A shared selector bucket only needs one verification, and its order is already correct.
-    const firstRegistration = registrations[0];
-    if (registrations.every(registration => registration.selector === firstRegistration.selector)) {
-        if (getFirstRank(firstRegistration, ranks) === -1) registrations.length = 0;
-        return;
+    // A shared compound only needs one verification.
+    const first = registrations[0];
+    if (first.parts && registrations.every(entry => entry.selector === first.selector)) {
+        if (getFirstRank(first.parts, ranks) === -1) registrations.length = 0;
+        else if (buckets.length > 2) mergeCompoundBuckets(registrations, buckets);
+        return registrations;
     }
 
-    const order = new Map();
-    let write = 0;
-    let previousRank = -1;
-    let previousOrder = -1;
-    let sort = false;
-
-    for (const registration of registrations) {
-        let first = order.get(registration.selector);
-        if (first === undefined) {
-            first = getFirstRank(registration, ranks);
-            order.set(registration.selector, first);
+    // Simple entries already match their bucket. Compound entries may need to move
+    // to an earlier property rank before callbacks are invoked.
+    const verified = new Map();
+    const ranked = [];
+    for (let i = 0; i < buckets.length; i += 2) {
+        for (const entry of buckets[i]) {
+            let first = buckets[i + 1];
+            if (entry.parts) {
+                first = verified.get(entry.selector);
+                if (first === undefined) {
+                    first = getFirstRank(entry.parts, ranks);
+                    verified.set(entry.selector, first);
+                }
+                if (first === -1) continue;
+            }
+            (ranked[first] ||= []).push(entry);
         }
-        if (first === -1) continue;
-
-        if (first < previousRank || (first === previousRank && registration.order < previousOrder)) sort = true;
-        previousRank = first;
-        previousOrder = registration.order;
-        registrations[write++] = registration;
     }
-    registrations.length = write;
-    if (sort) {
-        registrations.sort((a, b) => order.get(a.selector) - order.get(b.selector) || a.order - b.order);
+
+    registrations.length = 0;
+    for (const entries of ranked) {
+        if (!entries) continue;
+        for (let i = 1; i < entries.length; i++) {
+            if (compareRegistrationOrder(entries[i - 1], entries[i]) > 0) {
+                entries.sort(compareRegistrationOrder);
+                break;
+            }
+        }
+        for (const entry of entries) registrations.push(entry);
+    }
+    return registrations;
+}
+
+// Each bucket is already in registration order. Merge only the matching buckets.
+function mergeCompoundBuckets(registrations, buckets) {
+    registrations.length = 0;
+    const positions = new Array(buckets.length / 2).fill(0);
+    while (true) {
+        let next, selected = -1;
+        for (let i = 0; i < positions.length; i++) {
+            const entry = buckets[i * 2][positions[i]];
+            if (entry && (!next || compareRegistrationOrder(entry, next) < 0)) {
+                next = entry;
+                selected = i;
+            }
+        }
+        if (selected === -1) return;
+        registrations.push(next);
+        positions[selected]++;
     }
 }
 
-function getFirstRank(registration, ranks) {
-    const parts = registration.parts;
-    if (!parts) return ranks[registration.type].get(registration.name) ?? -1;
+function compareRegistrationOrder(a, b) {
+    if (typeof a === "string") {
+        if (typeof b === "string") return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+        return Number(a.slice(4)) - b.order;
+    }
+    if (typeof b === "string") return a.order - Number(b.slice(4));
+    return a.order - b.order || (a.sequence || 0) - (b.sequence || 0);
+}
+
+function getFirstRank(parts, ranks) {
     let first = Infinity;
     for (let i = 0; i < parts.length; i += 2) {
         const position = ranks[parts[i]].get(parts[i + 1]);
@@ -532,10 +575,9 @@ observer.prototype.everyElement = function everyElement(el, callback) {
     }
 };
 
-function collectBucket(registrations, index, key) {
+function collectBucket(buckets, index, key, rank) {
     const bucket = index.get(key);
-    if (!bucket) return;
-    for (const registration of bucket) registrations.push(registration);
+    if (bucket) buckets.push(bucket, rank);
 }
 
 /**
@@ -573,25 +615,24 @@ observer.prototype.executeCallbacks = function (mutation) {
             }
         }
 
-        const matchingRegistrations = [];
+        const buckets = [];
+        let rank = 0;
 
         // Collect indexed candidates in tag, ID, class and attribute order.
-        if (tag) collectBucket(matchingRegistrations, targetMap.tagName, tag);
-        if (id) collectBucket(matchingRegistrations, targetMap.id, id);
+        if (tag) collectBucket(buckets, targetMap.tagName, tag, rank++);
+        if (id) collectBucket(buckets, targetMap.id, id, rank++);
         if (classes) {
-            for (const name of classes) collectBucket(matchingRegistrations, targetMap.class, name);
+            for (const name of classes) collectBucket(buckets, targetMap.class, name, rank++);
         }
         if (attributes) {
             for (let i = 0; i < attributes.length; i++) {
                 const attribute = attributes[i];
-                collectBucket(matchingRegistrations, targetMap.attribute, attribute.name);
-                collectBucket(matchingRegistrations, targetMap.attribute, `${attribute.name}="${attribute.value}"`);
+                collectBucket(buckets, targetMap.attribute, attribute.name, rank++);
+                collectBucket(buckets, targetMap.attribute, `${attribute.name}="${attribute.value}"`, rank++);
             }
         }
 
-        if (matchingRegistrations.length) {
-            matchIndexed(matchingRegistrations, tag, id, classes, attributes);
-        }
+        const matchingRegistrations = matchIndexed(buckets, tag, id, classes, attributes);
 
         const executedConfigIds = new Set(); // Track executed config IDs to prevent duplicates
 
@@ -611,13 +652,14 @@ observer.prototype.executeCallbacks = function (mutation) {
         }
 
         for (const registration of matchingRegistrations) {
+            const configId = typeof registration === "string" ? registration : registration.id;
             if (
-                executedConfigIds.has(registration.id) ||
+                executedConfigIds.has(configId) ||
                 (mutation.type === "attributes" &&
-                    !attributeCallbackIds.has(registration.id))
+                    !attributeCallbackIds.has(configId))
             ) continue;
 
-            const config = this.configs.get(registration.id);
+            const config = this.configs.get(configId);
             if (config) {
                 executedConfigIds.add(config.id);
                 config.callback(mutation);
@@ -754,18 +796,18 @@ observer.prototype.removeObserver = function () {
         for (const key of keys || index.keys()) {
             const bucket = index.get(key);
             if (!bucket) continue;
-            removeRegistrations(bucket, removedIds, typeof bucket[0] === "string");
+            removeRegistrations(bucket, removedIds);
             if (!bucket.length) index.delete(key);
         }
     }
     removedIds.clear();
 };
 
-function removeRegistrations(entries, removedIds, directId) {
+function removeRegistrations(entries, removedIds) {
     let write = 0;
     for (let read = 0; read < entries.length; read++) {
         const entry = entries[read];
-        if (removedIds.has(directId ? entry : entry.id)) continue;
+        if (removedIds.has(typeof entry === "string" ? entry : entry.id)) continue;
         if (write !== read) entries[write] = entry;
         write++;
     }
