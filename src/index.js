@@ -62,7 +62,7 @@ function createIndex() {
 
 const mutationTypes = ["childList", "addedNodes", "removedNodes", "attributes", "characterData"];
 const indexLocations = Symbol("indexLocations");
-const complexAnchorThreshold = 256;
+const complexAnchorThreshold = 1000;
 
 function addIndexEntry(index, key, entry, locations) {
     let bucket = index.get(key);
