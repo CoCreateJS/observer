@@ -28,8 +28,8 @@ function observer(doc) {
     }
     this.attributes.attributeFilter = new Map();
 
-    /** @type {Set<string>} Set of observer names scheduled for un-initialization. */
-    this.unInintNames = new Set();
+    // Index membership is retained only for named, removable registrations.
+    this.pendingRemovals = new Map();
 
     // Initialize the native MutationObserver
     const observer = new MutationObserver((mutationsList) => {
@@ -60,13 +60,18 @@ function createIndex() {
     };
 }
 
-function addIndexEntry(index, key, entry) {
-    const bucket = index.get(key);
+const indexLocations = Symbol("indexLocations");
+
+function addIndexEntry(index, key, entry, locations) {
+    let bucket = index.get(key);
     if (bucket) {
         bucket.push(entry);
     } else {
-        index.set(key, [entry]);
+        bucket = [entry];
+        index.set(key, bucket);
     }
+    if (locations) locations.push(index, key);
+    return bucket;
 }
 
 /**
@@ -104,8 +109,10 @@ observer.prototype.init = function (config) {
         }
 
         this.configs.set(conf.id, conf);
+        let locations;
         if (conf.name) {
             this.configByName.set(conf.name, conf);
+            locations = conf[indexLocations] = [];
         }
 
         if (conf.selector) {
@@ -113,7 +120,9 @@ observer.prototype.init = function (config) {
         } else {
             // If no selector is provided, add to the 'undefined' bucket (global listener)
             conf.types.forEach((type) => {
-                this[type].undefined.push(conf);
+                const bucket = this[type].undefined;
+                bucket.push(conf);
+                if (locations) locations.push(bucket, undefined);
             });
         }
 
@@ -127,7 +136,7 @@ observer.prototype.init = function (config) {
             let targetMap = this.attributes.attributeFilter;
             for (let i = 0; i < attributeFilter.length; i++) {
                 const attributeName = attributeFilter[i];
-                addIndexEntry(targetMap, attributeName, conf.id);
+                addIndexEntry(targetMap, attributeName, conf.id, locations);
             }
         }
     }
@@ -145,6 +154,7 @@ observer.prototype.init = function (config) {
 observer.prototype.parseSelector = function (config) {
     const complexSelectors = [];
     const compoundSelectors = [];
+    const locations = config[indexLocations];
 
     for (const selector of splitSelectorList(config.selector)) {
         const parts = parseSimpleSelector(selector);
@@ -167,19 +177,13 @@ observer.prototype.parseSelector = function (config) {
         const targetMap = this[observerType];
 
         for (const selector of complexSelectors) {
-            const bucket = targetMap.complexSelectors.get(selector);
-            if (bucket) {
-                bucket.push(config.id);
-            } else {
-                const ids = [config.id];
-                ids.anchor = getComplexAnchor(selector);
-                targetMap.complexSelectors.set(selector, ids);
-            }
+            const bucket = addIndexEntry(targetMap.complexSelectors, selector, config.id, locations);
+            if (bucket.length === 1) bucket.anchor = getComplexAnchor(selector);
         }
 
         for (const registration of compoundSelectors) {
             const anchor = selectAnchor(registration.parts, targetMap);
-            addIndexEntry(targetMap[anchor.type], anchor.name, registration);
+            addIndexEntry(targetMap[anchor.type], anchor.name, registration, locations);
         }
     }
 };
@@ -768,7 +772,10 @@ observer.prototype.uninit = function (name) {
         return;
     }
 
-    this.unInintNames.add(name);
+    if (!this.pendingRemovals.has(config.id)) {
+        this.pendingRemovals.set(config.id, { name, locations: config[indexLocations] || [] });
+        delete config[indexLocations];
+    }
     this.configs.delete(config.id);
 
     clearTimeout(this.debounceTimer);
@@ -780,44 +787,53 @@ observer.prototype.uninit = function (name) {
 
 /**
  * Cleans up internal data structures by removing references to uninitialized observers.
- * Compacts each affected bucket once for the entire batch of removed IDs.
+ * Removes recorded keys directly, or sweeps affected indexes for large batches.
  *
  * @returns {void}
  * @public
  * @environment client
  */
 observer.prototype.removeObserver = function () {
-    const removedIds = new Set();
-    const types = new Set();
+    const removedIds = this.pendingRemovals;
+    const indexes = new Map();
+    const complete = !this.configs.size;
+    const scan = removedIds.size >= this.configs.size;
 
-    for (const name of this.unInintNames) {
-        const config = this.configByName.get(name);
-        if (!config) continue;
-
-        removedIds.add(config.id);
-        for (const type of config.types) {
-            types.add(type);
-        }
-        this.configByName.delete(name);
-    }
-    this.unInintNames.clear();
-
-    for (const type of types) {
-        const targetMap = this[type];
-        for (const partType of Object.keys(targetMap)) {
-            const index = targetMap[partType];
-            if (Array.isArray(index)) {
-                removeRegistrations(index, removedIds);
-                continue;
-            }
-
-            const directId = partType === "complexSelectors" || partType === "attributeFilter";
-            for (const [key, entries] of index) {
-                removeRegistrations(entries, removedIds, directId);
-                if (!entries.length) index.delete(key);
+    for (const [id, { name, locations }] of removedIds) {
+        for (let i = 0; i < locations.length; i += 2) {
+            const index = locations[i];
+            if (scan) {
+                indexes.set(index, null);
+            } else {
+                let keys = indexes.get(index);
+                if (!keys) indexes.set(index, keys = new Set());
+                keys.add(locations[i + 1]);
             }
         }
+
+        if (this.configByName.get(name)?.id === id) {
+            this.configByName.delete(name);
+        }
     }
+
+    for (const [index, keys] of indexes) {
+        if (Array.isArray(index)) {
+            if (complete) index.length = 0;
+            else removeRegistrations(index, removedIds);
+            continue;
+        }
+        if (complete) {
+            index.clear();
+            continue;
+        }
+        for (const key of keys || index.keys()) {
+            const bucket = index.get(key);
+            if (!bucket) continue;
+            removeRegistrations(bucket, removedIds, typeof bucket[0] === "string");
+            if (!bucket.length) index.delete(key);
+        }
+    }
+    removedIds.clear();
 };
 
 function removeRegistrations(entries, removedIds, directId) {
