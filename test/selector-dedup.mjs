@@ -21,6 +21,10 @@ register("mixed-list", ".field, main input.field");
 register("separate-registration", "main input.field");
 register("miss", "aside input.field");
 register("attribute-list", "main input.field, body main > section > input.field", ["attributes"], ["key"]);
+register("mixed-miss", ".other, main input.field");
+register("repeated-complex", "main input.field, main input.field");
+register("repeated-type", "main input.field", ["addedNodes", "addedNodes"]);
+register("multiple-types", "main input.field", ["addedNodes", "removedNodes"]);
 
 const matching = new Set(["main input.field", "body main > section > input.field"]);
 const target = {
@@ -33,7 +37,10 @@ const target = {
 };
 
 observer.executeCallbacks({ type: "addedNodes", target });
-assert.deepEqual(calls, ["mixed-list", "complex-list", "separate-registration"]);
+assert.deepEqual(calls, [
+    "mixed-list", "complex-list", "separate-registration", "mixed-miss",
+    "repeated-complex", "repeated-type", "multiple-types"
+]);
 
 calls.length = 0;
 observer.executeCallbacks({ type: "attributes", target, attributeName: "key" });
@@ -43,4 +50,8 @@ calls.length = 0;
 observer.executeCallbacks({ type: "attributes", target, attributeName: "array" });
 assert.deepEqual(calls, []);
 
-console.log("Complex selector-list deduplication: 3 assertions passed.");
+calls.length = 0;
+observer.executeCallbacks({ type: "removedNodes", target });
+assert.deepEqual(calls, ["multiple-types"]);
+
+console.log("Complex selector-list deduplication: 4 trace assertions passed.");
