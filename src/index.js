@@ -249,7 +249,7 @@ function matchIndexed(buckets, tag, id, classes, attributes) {
     const first = registrations[0];
     if (first.parts && registrations.every(entry => entry.selector === first.selector)) {
         if (getFirstRank(first.parts, ranks) === -1) registrations.length = 0;
-        else if (buckets.length > 2) mergeCompoundBuckets(registrations, buckets);
+        else if (buckets.length > 2) registrations.sort(compareRegistrationOrder);
         return registrations;
     }
 
@@ -284,25 +284,6 @@ function matchIndexed(buckets, tag, id, classes, attributes) {
         for (const entry of entries) registrations.push(entry);
     }
     return registrations;
-}
-
-// Each bucket is already in registration order. Merge only the matching buckets.
-function mergeCompoundBuckets(registrations, buckets) {
-    registrations.length = 0;
-    const positions = new Array(buckets.length / 2).fill(0);
-    while (true) {
-        let next, selected = -1;
-        for (let i = 0; i < positions.length; i++) {
-            const entry = buckets[i * 2][positions[i]];
-            if (entry && (!next || compareRegistrationOrder(entry, next) < 0)) {
-                next = entry;
-                selected = i;
-            }
-        }
-        if (selected === -1) return;
-        registrations.push(next);
-        positions[selected]++;
-    }
 }
 
 function compareRegistrationOrder(a, b) {
