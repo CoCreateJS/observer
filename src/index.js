@@ -199,7 +199,7 @@ observer.prototype.parseSelector = function (config, initializing = false) {
         }
 
         for (const { entry, parts } of compoundSelectors) {
-            const anchor = parts.length === 2 ? 0 : selectAnchor(parts, targetMap);
+            const anchor = selectAnchor(parts);
             addIndexEntry(targetMap[parts[anchor]], parts[anchor + 1], entry, locations);
         }
     }
@@ -207,15 +207,10 @@ observer.prototype.parseSelector = function (config, initializing = false) {
 
 const anchorPriority = { id: 0, class: 1, attribute: 2, tagName: 3 };
 
-function selectAnchor(parts, index) {
+function selectAnchor(parts) {
     let anchor = 0;
-    let size = index[parts[0]].get(parts[1])?.length || 0;
     for (let i = 2; i < parts.length; i += 2) {
-        const nextSize = index[parts[i]].get(parts[i + 1])?.length || 0;
-        if (nextSize < size || (nextSize === size && anchorPriority[parts[i]] < anchorPriority[parts[anchor]])) {
-            anchor = i;
-            size = nextSize;
-        }
+        if (anchorPriority[parts[i]] < anchorPriority[parts[anchor]]) anchor = i;
     }
     return anchor;
 }
@@ -339,10 +334,7 @@ function getComplexAnchor(selector) {
     const parts = parseSimpleSelector(compounds[compounds.length - 1]);
     if (!parts) return;
 
-    let anchor = 0;
-    for (let i = 2; i < parts.length; i += 2) {
-        if (anchorPriority[parts[i]] < anchorPriority[parts[anchor]]) anchor = i;
-    }
+    const anchor = selectAnchor(parts);
     return { type: parts[anchor], name: parts[anchor + 1] };
 }
 
