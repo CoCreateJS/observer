@@ -197,12 +197,17 @@ observer.prototype.parseSelector = function (config, initializing = false) {
     }
 };
 
-const anchorPriority = { id: 0, class: 1, attribute: 2, tagName: 3 };
+const anchorPriority = { id: 0, class: 2, attribute: 3, tagName: 4 };
+
+function getAnchorPriority(parts, index) {
+    if (parts[index] === "attribute" && parts[index + 1].includes('=')) return 1;
+    return anchorPriority[parts[index]];
+}
 
 function selectAnchor(parts) {
     let anchor = 0;
     for (let i = 2; i < parts.length; i += 2) {
-        if (anchorPriority[parts[i]] < anchorPriority[parts[anchor]]) anchor = i;
+        if (getAnchorPriority(parts, i) < getAnchorPriority(parts, anchor)) anchor = i;
     }
     return anchor;
 }
