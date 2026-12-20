@@ -159,49 +159,41 @@ observer.prototype.init = function (config) {
  * @environment client
  */
 observer.prototype.parseSelector = function (config, initializing = false) {
-    const complexSelectors = [];
-    const compoundSelectors = [];
     const locations = config[indexLocations];
+    const observerTypes = config.types.length > 1 ? new Set(config.types) : config.types;
+    let complexCount = 0;
 
     for (const selector of splitSelectorList(config.selector)) {
         const parts = parseSimpleSelector(selector);
         if (!parts) {
-            complexSelectors.push(selector);
+            complexCount++;
+            for (const type of observerTypes) {
+                const bucket = addIndexEntry(this[type].complexSelectors, selector, config.id, locations);
+                if (bucket.length === 1) bucket.operator = /^\$document(?:\s|$)/.test(selector);
+            }
             continue;
         }
 
-        // Direct IDs need no per-selector order: callback order follows init order.
-        // An explicit later parse retains its own insertion order.
+        // Direct IDs need no per-selector order; explicit reparsing retains insertion order.
         const order = initializing ? this.index : this.index + 0.5;
         const sequence = initializing ? 0 : ++this.selectorIndex;
-        if (parts.length === 2) {
-            compoundSelectors.push({ entry: initializing ? config.id : { id: config.id, order, sequence }, parts });
-        } else {
-            const entry = { id: config.id, selector, order, parts };
+        let entry = config.id;
+        if (parts.length > 2) {
+            entry = { id: config.id, selector, order, parts };
             if (!initializing) entry.sequence = sequence;
-            compoundSelectors.push({ entry, parts });
+        } else if (!initializing) {
+            entry = { id: config.id, order, sequence };
+        }
+
+        const anchor = selectAnchor(parts);
+        for (const type of observerTypes) {
+            addIndexEntry(this[type][parts[anchor]], parts[anchor + 1], entry, locations);
         }
     }
 
-    // Only track complex callbacks that may occur in more than one bucket entry.
-    if (complexSelectors.length) {
-        config.deduplicateComplex = complexSelectors.length > 1 ||
-            (config.types.length > 1 && new Set(config.types).size !== config.types.length);
-    }
-
-    const observerTypes = config.types.length > 1 ? new Set(config.types) : config.types;
-    for (const observerType of observerTypes) {
-        const targetMap = this[observerType];
-
-        for (const selector of complexSelectors) {
-            const bucket = addIndexEntry(targetMap.complexSelectors, selector, config.id, locations);
-            if (bucket.length === 1) bucket.operator = /^\$document(?:\s|$)/.test(selector);
-        }
-
-        for (const { entry, parts } of compoundSelectors) {
-            const anchor = selectAnchor(parts);
-            addIndexEntry(targetMap[parts[anchor]], parts[anchor + 1], entry, locations);
-        }
+    if (complexCount) {
+        config.deduplicateComplex = complexCount > 1 ||
+            (config.types.length > 1 && observerTypes.size !== config.types.length);
     }
 };
 
